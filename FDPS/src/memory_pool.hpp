@@ -1,6 +1,7 @@
 #pragma once
 #include<iostream>
 #include<cstdlib>
+#include<cstring>
 #include<cassert>
 #include<vector>
 #if defined(PARTICLE_SIMULATOR_THREAD_PARALLEL) && defined(_OPENMP)
@@ -26,6 +27,7 @@ namespace ParticleSimulator{
             bool used;
             void * ptr_data;
             void * ptr_id_mpool;
+            char name[NAME_SIZE];   // kept here until the buffer is unified into the pool
         } EmergencyBuffer;
 
         MemoryPool(){}
@@ -170,6 +172,7 @@ namespace ParticleSimulator{
                     getInstance().cap_per_seg_[getInstance().n_segment_] = cap;
                     getInstance().used_per_seg_[getInstance().n_segment_] = true;
                     getInstance().ptr_data_per_seg_[getInstance().n_segment_] = ptr_data;
+                    strcpy(getInstance().name_[getInstance().n_segment_], getInstance().emerg_bufs_[i].name);
                     const int id_mpool = getInstance().n_segment_;
                     getInstance().n_segment_++;
                     memcpy(top_prev, data, cap);
@@ -329,6 +332,8 @@ namespace ParticleSimulator{
                         getInstance().emerg_bufs_[idx].used = true;
                         getInstance().emerg_bufs_[idx].ptr_data = ptr_data;
                         getInstance().emerg_bufs_[idx].ptr_id_mpool = &_id_mpool;
+                        strncpy(getInstance().emerg_bufs_[idx].name, nm, NAME_SIZE-1);
+                        getInstance().emerg_bufs_[idx].name[NAME_SIZE-1] = '\0';
                         _id_mpool = idx + N_SEGMENT_LIMIT;
                         ret = getInstance().emerg_bufs_[idx].data;
                     } else {
@@ -450,7 +455,21 @@ namespace ParticleSimulator{
         }
         
         static void setName(const int id, const char * str){
-            strcpy(getInstance().name_[id], str);
+            // id >= N_SEGMENT_LIMIT denotes an emergency buffer (allocated
+            // inside a parallel region while the pool was full).  Writing
+            // name_[id] for such an id overran name_[] and corrupted the
+            // emerg_bufs_ vector that follows it, which crashed in unifyMem().
+            if (id < 0) return;
+            if (id < N_SEGMENT_LIMIT) {
+                strncpy(getInstance().name_[id], str, NAME_SIZE-1);
+                getInstance().name_[id][NAME_SIZE-1] = '\0';
+            } else {
+                const size_t idx = (size_t)(id - N_SEGMENT_LIMIT);
+                if (idx < getInstance().emerg_bufs_.size()) {
+                    strncpy(getInstance().emerg_bufs_[idx].name, str, NAME_SIZE-1);
+                    getInstance().emerg_bufs_[idx].name[NAME_SIZE-1] = '\0';
+                }
+            }
         }
         
     };
