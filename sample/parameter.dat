@@ -15,7 +15,7 @@ output_dir      = Results                  # output directory name
 Restart         = 0
 
 # FOR INITIAL CONDITION OF SOLID DISK
-makeInit        = 1                     # flag as to whether initial condition is created in program
+makeInit        = 0                     # flag as to whether initial condition is created in program (1: ignore init_file and generate n_init particles)
 n_init          = 1000000                 # number of initial particle
 m_init          = 5.22e-12              # mass of initial particle
 p               = 1.5                   # power of column density distribution of solid disk

@@ -289,6 +289,7 @@ static cudaPointer<int>           dev_id_epj;
 static cudaPointer<int>           dev_id_spj;
 static bool                       dev_init_call = true;
 
+static double g_ref_pos[3] = {0., 0., 0.};
 static const EPJGrav *g_epj_base  = nullptr;
 static PS::S32        g_n_epj_tot = 0;
 
@@ -360,11 +361,22 @@ PS::S32 DispatchKernelIndex(
         assert(n_epj_tot < NJ_LIMIT);
         assert(n_spj_tot < NJ_LIMIT);
 
+        // Reference position = mean of the EPJ positions (double precision)
+        {
+            double sx = 0., sy = 0., sz = 0.;
+            for (int j = 0; j < n_epj_tot; j++) {
+                sx += epj[j].pos.x;  sy += epj[j].pos.y;  sz += epj[j].pos.z;
+            }
+            const double ninv = (n_epj_tot > 0) ? 1.0 / n_epj_tot : 0.0;
+            g_ref_pos[0] = sx * ninv;  g_ref_pos[1] = sy * ninv;  g_ref_pos[2] = sz * ninv;
+        }
+        const double rx = g_ref_pos[0], ry = g_ref_pos[1], rz = g_ref_pos[2];
+
         // copy EPJ particles
         for (int j = 0; j < n_epj_tot; j++) {
-            dev_epj[j].posm.x    = (gpu_real)epj[j].pos.x;
-            dev_epj[j].posm.y    = (gpu_real)epj[j].pos.y;
-            dev_epj[j].posm.z    = (gpu_real)epj[j].pos.z;
+            dev_epj[j].posm.x    = (gpu_real)(epj[j].pos.x - rx);
+            dev_epj[j].posm.y    = (gpu_real)(epj[j].pos.y - ry);
+            dev_epj[j].posm.z    = (gpu_real)(epj[j].pos.z - rz);
             dev_epj[j].posm.w    = (gpu_real)epj[j].mass;
 #ifdef USE_INDIVIDUAL_CUTOFF
             dev_epj[j].r_out     = (gpu_real)epj[j].r_out;
@@ -381,13 +393,13 @@ PS::S32 DispatchKernelIndex(
         // copy SPJ (monopole) particles
         for (int j = 0; j < n_spj_tot; j++) {
 #ifdef USE_POLAR_COORDINATE
-            dev_spj[j].posm.x = (gpu_real)spj[j].pos_car.x;
-            dev_spj[j].posm.y = (gpu_real)spj[j].pos_car.y;
-            dev_spj[j].posm.z = (gpu_real)spj[j].pos_car.z;
+            dev_spj[j].posm.x = (gpu_real)(spj[j].pos_car.x - rx);
+            dev_spj[j].posm.y = (gpu_real)(spj[j].pos_car.y - ry);
+            dev_spj[j].posm.z = (gpu_real)(spj[j].pos_car.z - rz);
 #else
-            dev_spj[j].posm.x = (gpu_real)spj[j].pos.x;
-            dev_spj[j].posm.y = (gpu_real)spj[j].pos.y;
-            dev_spj[j].posm.z = (gpu_real)spj[j].pos.z;
+            dev_spj[j].posm.x = (gpu_real)(spj[j].pos.x - rx);
+            dev_spj[j].posm.y = (gpu_real)(spj[j].pos.y - ry);
+            dev_spj[j].posm.z = (gpu_real)(spj[j].pos.z - rz);
 #endif
             dev_spj[j].posm.w = (gpu_real)spj[j].mass;
         }
@@ -428,12 +440,14 @@ PS::S32 DispatchKernelIndex(
     assert(ni_tot_reg < NI_LIMIT);
 
     // Copy i-particles to host-side pinned buffer
+    // (same reference position as the j-particles sent with send_flag)
+    const double rx = g_ref_pos[0], ry = g_ref_pos[1], rz = g_ref_pos[2];
     int i_dst = 0;
     for (int iw = 0; iw < n_walk; iw++) {
         for (int i = 0; i < n_epi[iw]; i++, i_dst++) {
-            dev_epi[i_dst].pos.x     = (gpu_real)epi[iw][i].pos.x;
-            dev_epi[i_dst].pos.y     = (gpu_real)epi[iw][i].pos.y;
-            dev_epi[i_dst].pos.z     = (gpu_real)epi[iw][i].pos.z;
+            dev_epi[i_dst].pos.x     = (gpu_real)(epi[iw][i].pos.x - rx);
+            dev_epi[i_dst].pos.y     = (gpu_real)(epi[iw][i].pos.y - ry);
+            dev_epi[i_dst].pos.z     = (gpu_real)(epi[iw][i].pos.z - rz);
 #ifdef USE_INDIVIDUAL_CUTOFF
             dev_epi[i_dst].r_out     = (gpu_real)epi[iw][i].r_out;
             dev_epi[i_dst].r_search  = (gpu_real)epi[iw][i].r_search;

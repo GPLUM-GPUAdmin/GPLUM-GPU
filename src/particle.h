@@ -1313,7 +1313,7 @@ public:
         PS::F64 Dt_inv4 = Dt_inv2*Dt_inv2;
         PS::F64 Dt_inv5 = Dt_inv3*Dt_inv2;
 
-        a3_s =   3.*Dt_inv3*(A3_s + 4.*A4_s + 10.*A5_s);
+        a3_s =   6.*Dt_inv3*(A3_s + 4.*A4_s + 10.*A5_s);
         a4_s =  24.*Dt_inv4*(A4_s + 5.*A5_s);
         a5_s = 120.*Dt_inv5*A5_s;
 #endif

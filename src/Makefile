@@ -5,18 +5,18 @@ INC = -I$(PS_PATH_FDPS) -I$(PS_PATH_PIKG)inc
 ####################
 ###   Compiler   ###
 ####################
-CC = g++ -std=c++17
+#CC = g++ -std=c++17
 #CC = mpic++ -std=c++17
-#CC = time mpicxx -std=c++17  ## Miyabi-G: GCC + OpenMPI (module load gcc ompi cuda)
+CC = time mpicxx -std=c++17  ## Miyabi-G: GCC + OpenMPI (module load gcc ompi cuda)
 #CC = time FCCpx -Nclang	 ## Fugaku: Fujitsu Compiler
 #CC = time mpiFCCpx -Nclang -std=c++17  ## Fugaku: Fujitsu Compiler + MPI
 
 ########################
 ###   MPI & OpenMP   ###
 ########################
-#use_OpenMP = yes
-#use_MPI = yes
-#use_gpu_cuda = yes
+use_OpenMP = yes
+use_MPI = yes
+use_gpu_cuda = yes
 
 ################
 ###   SIMD   ###
@@ -33,7 +33,7 @@ quadrupole = yes
 #gpu_use_double = yes
 # GPU-returned neighbor list length (default 8; must be a multiple of 4)
 #ngb_list_max = 16
-#polar_coordinate = yes
+polar_coordinate = yes
 #isotropic = yes
 #gas_drag = yes
 #type_I_migration = yes
@@ -43,7 +43,7 @@ quadrupole = yes
 
 collision = yes
 #Kominami = yes
-#Chembers = yes
+#Chambers = yes
 #Shibata = yes
 #merge_binary = yes
 
@@ -51,10 +51,10 @@ collision = yes
 #constant_random_velocity = yes
 #correct_interaction_gravity = yes
 
-#output_detail = yes
-#calc_time = yes
+output_detail = yes
+calc_time = yes
 #weight_balance = yes
-#distributed_io = yes
+distributed_io = yes
 #snap_binary = yes
 
 p2p_fast = yes

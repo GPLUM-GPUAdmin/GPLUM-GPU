@@ -460,7 +460,7 @@ public:
                 rho_gas *= 0.5*(1. + tanh((r - r_cav_gas)/dr_cav_gas));
             if ( r_out_gas > 0. && r > r_out_gas ) rho_gas = 0.;
 
-            PS::F64 cs_vk = coef_cs_vk * sqrt(sqrt(r)) * L_pow_eighth;
+            PS::F64 cs_vk = coef_cs_vk * pow(r, 0.5*(1.-beta_gas)) * L_pow_eighth;  // c_s/v_K ~ r^{(1-beta)/2}
 
             PS::F64vec ev(-pp[i].pos.y*r_inv, pp[i].pos.x*r_inv, 0.0);
             PS::F64vec vkep = sqrt(FP_t::m_sun * r_inv) * ev;
@@ -498,7 +498,7 @@ public:
                 rho_gas *= 0.5*(1. + tanh((r - r_cav_gas)/dr_cav_gas));
             if ( r_out_gas > 0. && r > r_out_gas ) rho_gas = 0.;
 
-            PS::F64 cs_vk = coef_cs_vk * sqrt(sqrt(r)) * L_pow_eighth;
+            PS::F64 cs_vk = coef_cs_vk * pow(r, 0.5*(1.-beta_gas)) * L_pow_eighth;  // c_s/v_K ~ r^{(1-beta)/2}
 
             PS::F64vec ev(-pp[i].pos.y*r_inv, pp[i].pos.x*r_inv, 0.0);
             PS::F64vec vkep = sqrt(FP_t::m_sun * r_inv) * ev;
@@ -525,7 +525,7 @@ public:
 PS::F64 GasDisk::alpha_gas = 11./4.;
 PS::F64 GasDisk::beta_gas  = 0.5;
 PS::F64 GasDisk::f_gas     = 1.;    // 1.0 = MMSN (multiplies the Hayashi values)
-PS::F64 GasDisk::tau_gas   = 1.e6*2.*M_PI;
+PS::F64 GasDisk::tau_gas   = 0.;    // 0 = no dissipation
 PS::F64 GasDisk::C_d       = 1.;
 PS::F64 GasDisk::mu        = 2.34;
 PS::F64 GasDisk::L_star    = 1.;    // [L_sun]

@@ -42,7 +42,7 @@ PS::F64 getvalue(std::string value,
     numer.clear();
     denom.clear();
 
-    if ( value.size() > 4 ){
+    if ( value.size() > 3 ){
         std::string last3 = value.substr(value.size()-3, 3);
         if ( last3 == "MKS" || last3 == "mks" ) {
             result /= MKS_UNIT;

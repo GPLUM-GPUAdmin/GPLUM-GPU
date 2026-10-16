@@ -81,7 +81,7 @@ inline PS::S32 Collision::collisionOutcome(std::vector<Tp> & pfrag)
         
         setFragmentCircle(pfrag, masspos, massvel,
                           mass_f, pos_g, vel_g, r_frag, v_frag,
-                          ximp, vimp);
+                          ximp, vimp, fragmentPhase(id_imp, id_tar, time));
         
         //for (PS::S32 i=0; i<n_frag; i++ ) {
         //    pfrag[i].f = f_frag;
@@ -258,7 +258,7 @@ inline PS::S32 Collision::collisionOutcome(std::vector<Tp> & pfrag)
             
             setFragmentCircle(pfrag, masspos, massvel,
                               mass_f, pos_g, vel_g, r_frag, v_frag,
-                              ximp, vimp);
+                              ximp, vimp, fragmentPhase(id_imp, id_tar, time));
         }
 
         pos_imp_new = pos_tar_new = (mass_imp*pos_imp+mass_tar*pos_tar-masspos)/mass_rem;
@@ -324,7 +324,7 @@ inline PS::S32 Collision::collisionOutcome(std::vector<Tp> & pfrag)
             
             setFragmentCircle(pfrag, masspos, massvel,
                               mass_f, pos_g, vel_g, r_frag, v_frag,
-                              ximp, vimp);
+                              ximp, vimp, fragmentPhase(id_imp, id_tar, time));
         }
 
         PS::F64vec e_n = ximp/sqrt(ximp*ximp);

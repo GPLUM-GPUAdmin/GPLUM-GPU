@@ -277,11 +277,11 @@ The values in parentheses are the default settings of the distributed
       by default of the original GPLUM.  Set \texttt{collision} to
       \texttt{yes} to perform collision judgment.
 
-\pitem{Kominami, Chembers, Shibata} (no) When collision judgment is performed,
+\pitem{Kominami, Chambers, Shibata} (no) When collision judgment is performed,
       the perfect accretion model is used by default.
       Set \texttt{Kominami} to \texttt{yes} to use the collisional fragmentation
       model of Kominami et al.\ (in prep.).
-      Set \texttt{Chembers} to \texttt{yes} to use the fragmentation model of
+      Set \texttt{Chambers} to \texttt{yes} to use the fragmentation model of
       Chambers (2013).
       Set \texttt{Shibata} to \texttt{yes} to use the model of Shibata et al.
       For how to use other collisional fragmentation models, see
@@ -323,11 +323,16 @@ The values in parentheses are the default settings of the distributed
 
 \pitem{distributed\_io} (yes) Set \texttt{distributed\_io} to \texttt{yes} to
       use distributed (per-process) file input/output.  Each MPI process
-      reads/writes its own file whose name has the suffix
-      \texttt{\_r}$XXXX$ (the process rank).  This avoids the concentration
-      of I/O on rank~0 in large-scale runs.
-      Note that a snapshot written with distributed I/O must be restarted
-      with the same number of MPI processes.
+      reads/writes its own file whose name is the base name followed by the
+      number of MPI processes and the suffix \texttt{\_r}$XXXX$ (the
+      process rank), e.g.\ \texttt{snap000001.dat1152\_r0003}.  This avoids
+      the concentration of I/O on rank~0 in large-scale runs.
+      Note that with this option the initial condition file is also read in
+      this per-process form: a single initial condition file must be split
+      beforehand (see \texttt{sample/split\_Miyabi.sh} and
+      \texttt{analysis/split\_snapshot.cpp}), and a snapshot written with
+      distributed I/O must be restarted with the same number of MPI
+      processes.
       This option is newly added in GPLUM-GPU.
 
 \pitem{p2p\_fast} (yes) Set \texttt{p2p\_fast} to \texttt{yes} to exchange the
@@ -730,10 +735,10 @@ set to a power of 2 based on
       respect to the orbital semi-major axis (0.0).
 \pitem{R\_cut0, R\_cut1} Parameters $\tilde{R}_{{\rm cut},0}$,
       $\tilde{R}_{{\rm cut},1}$ which determine the cut-off radii of
-      particles (2.0, 4.0).
+      particles (2.0, 8.0).
 \pitem{R\_search0, R\_search1} Parameters $\tilde{R}_{{\rm search},0}$,
       $\tilde{R}_{{\rm search},1}$ which determine the search radii of
-      particles (1.0, 1.0).  $\tilde{R}_{{\rm search},0}\ge1$ is required.
+      particles (1.0, 4.0).  $\tilde{R}_{{\rm search},0}\ge1$ is required.
 \pitem{R\_search2, R\_search3} Parameters $\tilde{R}_{{\rm search},2}$,
       $\tilde{R}_{{\rm search},3}$ which determine the search radii of
       particles (1.0, 4.0).  $\tilde{R}_{{\rm search},2}\ge1$ is required.
@@ -838,7 +843,7 @@ is used instead of Eq.~(\ref{eq:vran}).
 
 \begin{paramlist}
 \pitem{gamma} Ratio of the inner cut-off radius to the outer cut-off radius
-      of particles, $\gamma=r_{\rm in}/r_{\rm out}$ (0.1).
+      of particles, $\gamma=r_{\rm in}/r_{\rm out}$ (0.5).
 \pitem{r\_max} Outer boundary of the ring region $r_{\rm max}$ (40).  When
       the distance between a particle and the central star becomes larger
       than this distance, the particle is removed.
@@ -898,7 +903,7 @@ E_{\rm tot,now} \quad E_{\rm kin,now} \quad E_{\rm sun,now} \quad
 E_{\rm planet,now} \quad \Delta E_{\rm now}
 \end{gather*}
 $t$ is the time of the system, $n$ is the number of particles, and
-${\rm ID}_{\rm MAX}$ is the maximum value of the particle IDs.
+${\rm ID}_{\rm MAX}$ is the ID that will be assigned to the next newly created particle (one larger than the largest ID in use).
 $E_{\rm tot}$, $E_{\rm kin}$, $E_{\rm sun}$, $E_{\rm planet}$, $\Delta E$ are
 the total mechanical energy, the kinetic energy, the potential energy of the
 gravity of the central star, the potential energy of the interactions
@@ -943,7 +948,7 @@ delete the header line of the file and read the initial conditions with
 
 When new particles are created by collisional fragmentation etc.\ during the
 calculation, particle IDs are assigned sequentially from
-${\rm ID}_{\rm MAX}+1$.
+${\rm ID}_{\rm MAX}$.
 
 The particle information written to the snapshot files and read from the
 initial condition file can be changed by rewriting the
@@ -986,9 +991,11 @@ are their velocities before the collision.
 flag is a flag representing the state of the collision: it is the decimal
 representation of a binary value whose 1's bit represents whether the
 impactor and target particles merge after the collision, whose 2's bit
-represents whether the impactor particle is a super-particle combining a
-planetesimal binary, and whose 4's bit represents whether the target
-particle is a super-particle combining a planetesimal binary.
+represents whether the two particles were combined into a super-particle
+representing a planetesimal binary (\texttt{merge\_binary} only), whose
+4's bit represents whether the impactor particle is a super-particle
+combining a planetesimal binary, and whose 8's bit represents whether the
+target particle is a super-particle combining a planetesimal binary.
 $\boldsymbol{r}_{\rm g}$, $\boldsymbol{v}_{\rm g}$ are the center-of-mass
 position and velocity of the system of the impactor, target, and fragment
 particles, and $\Delta\boldsymbol{r}_{\rm g}$,
@@ -1156,18 +1163,19 @@ modifying these member functions or writing new ones.
 
       \texttt{flag\_merge}: type \texttt{PS::S32}.  Set 1 when the impactor
       and target particles merge after the collision, and 0 for a
-      hit-and-run collision without merging.  Do not set values of 2 or
-      larger.
+      hit-and-run collision without merging.  The value 2 is reserved for
+      the formation of a planetesimal binary (\texttt{merge\_binary}); do
+      not set other values.
 
       \texttt{r\_planet\_imp\_new}$^{*}$: type \texttt{PS::F64}.  Radius of
       the impactor particle just after the collision.  If it is not set, the
-      radius is set so that the mean density of the impactor particle is
-      conserved between before and after the collision.
+      radius is set from the new mass using the mass-weighted mixture density
+      of the colliding pair (see \texttt{dens\_ice} in Section~\ref{sec:gravity}).
 
       \texttt{r\_planet\_tar\_new}$^{*}$: type \texttt{PS::F64}.  Radius of
       the target particle just after the collision.  If it is not set, the
-      radius is set so that the mean density of the target particle is
-      conserved between before and after the collision.
+      radius is set from the new mass using the mass-weighted mixture density
+      of the colliding pair.
 
       \texttt{f\_imp\_new}$^{*}$: type \texttt{PS::F64}.  Radius enhancement
       factor of the impactor particle just after the collision.  If it is

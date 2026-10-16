@@ -265,6 +265,9 @@ void timeIntegrate_multi(Tpsys & pp,
     active_list.reserve(psize);
 
     for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
+#ifdef INTEGRATE_6TH_SUN
+    for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
+#endif
 #ifdef FORDEBUG
     PS::F64 e0 = calcEnergyCluster(pp);
 #endif
@@ -523,6 +526,9 @@ void timeIntegrate_multi_omp(Tpsys & pp,
     active_list.reserve(psize);
 
     for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
+#ifdef INTEGRATE_6TH_SUN
+    for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
+#endif
 #ifdef FORDEBUG
     PS::F64 e0 = calcEnergyCluster(pp);
 #endif

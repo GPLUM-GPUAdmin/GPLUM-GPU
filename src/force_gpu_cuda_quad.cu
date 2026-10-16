@@ -156,8 +156,7 @@ __device__ void ForceKernel_EP_1walk(
 
     for (int j = j_head; j < j_tail; j += N_THREAD_GPU) {
         // Load j-particle data into shared memory via index lookup
-        int adr = id_epj[j + tid];
-        if (j + tid >= j_tail) adr = id_epj[j_tail - 1];
+        int adr = (j + tid < j_tail) ? id_epj[j + tid] : id_epj[j_tail - 1];
 
         // EpjGPU = 2 x gpu_real4.  Load as two gpu_real4 words.
         const gpu_real4 *src = (const gpu_real4 *)(epj + adr);
@@ -438,8 +437,7 @@ __device__ void ForceKernel_SP_1walk(
     const int j_tail = ij_disp[id_walk + 1].y;
 
     for (int j = j_head; j < j_tail; j += N_THREAD_GPU) {
-        int adr = id_spj[j + tid];
-        if (j + tid >= j_tail) adr = id_spj[j_tail - 1];
+        int adr = (j + tid < j_tail) ? id_spj[j + tid] : id_spj[j_tail - 1];
 
         // Load SpjQuadGPU as 3 x gpu_real4
         const gpu_real4 *src = (const gpu_real4 *)(spj + adr);
@@ -634,6 +632,8 @@ static cudaPointer<int>         dev_id_epj;
 static cudaPointer<int>         dev_id_spj;
 static bool init_call = true;
 
+
+static double g_ref_pos[3] = {0., 0., 0.};
 static const EPJGrav *g_epj_base  = nullptr;
 static PS::S32        g_n_epj_tot = 0;
 
@@ -702,12 +702,24 @@ PS::S32 DispatchKernelIndex(
         g_epj_base  = epj;
         g_n_epj_tot = n_epj_tot;
 
+        // Reference position = mean of the EPJ positions (double precision)
+        {
+            double sx = 0., sy = 0., sz = 0.;
+#pragma omp parallel for reduction(+:sx,sy,sz)
+            for (int i = 0; i < n_epj_tot; i++) {
+                sx += epj[i].pos.x;  sy += epj[i].pos.y;  sz += epj[i].pos.z;
+            }
+            const double ninv = (n_epj_tot > 0) ? 1.0 / n_epj_tot : 0.0;
+            g_ref_pos[0] = sx * ninv;  g_ref_pos[1] = sy * ninv;  g_ref_pos[2] = sz * ninv;
+        }
+        const double rx = g_ref_pos[0], ry = g_ref_pos[1], rz = g_ref_pos[2];
+
         // Pack EPJ (flat array of all EP j-particles)
 #pragma omp parallel for
         for (int i = 0; i < n_epj_tot; i++) {
-            dev_epj[i].posm.x    = (gpu_real)epj[i].pos.x;
-            dev_epj[i].posm.y    = (gpu_real)epj[i].pos.y;
-            dev_epj[i].posm.z    = (gpu_real)epj[i].pos.z;
+            dev_epj[i].posm.x    = (gpu_real)(epj[i].pos.x - rx);
+            dev_epj[i].posm.y    = (gpu_real)(epj[i].pos.y - ry);
+            dev_epj[i].posm.z    = (gpu_real)(epj[i].pos.z - rz);
             dev_epj[i].posm.w    = (gpu_real)epj[i].mass;
 #ifdef USE_INDIVIDUAL_CUTOFF
             dev_epj[i].r_out     = (gpu_real)epj[i].r_out;
@@ -724,13 +736,13 @@ PS::S32 DispatchKernelIndex(
 #pragma omp parallel for
         for (int i = 0; i < n_spj_tot; i++) {
 #ifdef USE_POLAR_COORDINATE
-            dev_spj[i].posm.x  = (gpu_real)spj[i].pos_car.x;
-            dev_spj[i].posm.y  = (gpu_real)spj[i].pos_car.y;
-            dev_spj[i].posm.z  = (gpu_real)spj[i].pos_car.z;
+            dev_spj[i].posm.x  = (gpu_real)(spj[i].pos_car.x - rx);
+            dev_spj[i].posm.y  = (gpu_real)(spj[i].pos_car.y - ry);
+            dev_spj[i].posm.z  = (gpu_real)(spj[i].pos_car.z - rz);
 #else
-            dev_spj[i].posm.x  = (gpu_real)spj[i].pos.x;
-            dev_spj[i].posm.y  = (gpu_real)spj[i].pos.y;
-            dev_spj[i].posm.z  = (gpu_real)spj[i].pos.z;
+            dev_spj[i].posm.x  = (gpu_real)(spj[i].pos.x - rx);
+            dev_spj[i].posm.y  = (gpu_real)(spj[i].pos.y - ry);
+            dev_spj[i].posm.z  = (gpu_real)(spj[i].pos.z - rz);
 #endif
             dev_spj[i].posm.w  = (gpu_real)spj[i].mass;
             dev_spj[i].quad1.x = (gpu_real)spj[i].quad.xx;
@@ -782,14 +794,15 @@ PS::S32 DispatchKernelIndex(
         ni_tot_reg = (ni_tot_reg / N_THREAD_GPU + 1) * N_THREAD_GPU;
     }
 
-    // Pack EPI
+    // Pack EPI (same reference position as the j-particles sent with send_flag)
+    const double rx = g_ref_pos[0], ry = g_ref_pos[1], rz = g_ref_pos[2];
 #pragma omp parallel for
     for (int iw = 0; iw < n_walk; iw++) {
         int i_dst = ij_disp_ep[iw].x;
         for (int i = 0; i < n_epi[iw]; i++, i_dst++) {
-            dev_epi[i_dst].pos.x     = (gpu_real)epi[iw][i].pos.x;
-            dev_epi[i_dst].pos.y     = (gpu_real)epi[iw][i].pos.y;
-            dev_epi[i_dst].pos.z     = (gpu_real)epi[iw][i].pos.z;
+            dev_epi[i_dst].pos.x     = (gpu_real)(epi[iw][i].pos.x - rx);
+            dev_epi[i_dst].pos.y     = (gpu_real)(epi[iw][i].pos.y - ry);
+            dev_epi[i_dst].pos.z     = (gpu_real)(epi[iw][i].pos.z - rz);
 #ifdef USE_INDIVIDUAL_CUTOFF
             dev_epi[i_dst].r_out     = (gpu_real)epi[iw][i].r_out;
             dev_epi[i_dst].r_search  = (gpu_real)epi[iw][i].r_search;

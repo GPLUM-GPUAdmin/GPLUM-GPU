@@ -221,12 +221,13 @@ int main(int argc, char *argv[])
     if ( param.bRestart ) sprintf(param.init_file, "%s/snap_tmp.dat", param.output_dir);
     
     srand48( param.seed + PS::Comm::getRank() );
+    Collision0::seed = param.seed;
 
     PS::F64 time_sys = 0.;
     PS::S32 n_tot  = 0;
     PS::F64 de_max = 0.;
     PS::F64 de_d_cum = 0.;
-    PS::S32 istep     = 0;
+    PS::S64 istep     = 0;
     PS::S32 isnap     = 0;
     PS::S32 n_col_tot  = 0;
     PS::S32 n_frag_tot = 0;
@@ -276,7 +277,7 @@ int main(int argc, char *argv[])
 #endif
                 }
                 if ( PS::Comm::getRank() == 0 ){
-                    istep = (PS::S32)round(header.time/dt_tree);
+                    istep = (PS::S64)round(header.time/dt_tree);
                     isnap = (PS::S32)round(header.time/param.dt_snap);
                     e_init = header.e_init;
                     e_now = header.e_now;
@@ -308,7 +309,7 @@ int main(int argc, char *argv[])
         system_grav.readParticleBinary(param.init_file, header);
 #endif
         if ( PS::Comm::getRank() == 0 ){
-            istep = (PS::S32)round(header.time/dt_tree);
+            istep = (PS::S64)round(header.time/dt_tree);
             isnap = (PS::S32)floor(header.time/param.dt_snap);
             e_init = header.e_init;
             e_now = header.e_now;
@@ -467,11 +468,14 @@ int main(int argc, char *argv[])
         sprintf(sout_rem, "%s/remove%06d.dat",    dir_name, isnap+1);
         if ( time_sys == 0. ) {
             fout_eng.open(sout_eng, std::ios::out);
+            fout_col.open(sout_col, std::ios::out);
+            fout_rem.open(sout_rem, std::ios::out);
         } else {
+            // restart: keep the records already written in this snapshot interval
             fout_eng.open(sout_eng, std::ios::app);
+            fout_col.open(sout_col, std::ios::app);
+            fout_rem.open(sout_rem, std::ios::app);
         }
-        fout_col.open(sout_col, std::ios::out);
-        fout_rem.open(sout_rem, std::ios::out);
     }
     //PS::Comm::barrier();
  

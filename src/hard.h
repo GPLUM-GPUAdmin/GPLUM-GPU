@@ -252,7 +252,7 @@ public:
                           Tpsys2 & ex_pp,
                           NL & NList,
                           //NL2 & ex_NList,
-                          const PS::S32 istep);
+                          const PS::S64 istep);
 
     static void rewriteFragmentID(std::vector<PS::S64> & id_frag_list,
                                   std::vector<Collision> & col_list,
@@ -548,7 +548,7 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
                                          Tpsys2 & ex_pp,
                                          NL & NList,
                                          //NL2 & ex_NList,
-                                         const PS::S32 istep)
+                                         const PS::S64 istep)
 {
     PS::S32 n_all = list_multi.size() + list_iso_size;
     PS::S32 n_ptcl_loc = 0;
@@ -661,7 +661,7 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
                                          Tpsys2 & ex_pp,
                                          NL & NList,
                                          //NL2 & ex_NList,
-                                         const PS::S32 istep)
+                                         const PS::S64 istep)
 {
     PS::S32 n_ptcl_loc = 0;
     const PS::S32 large_cluster_size = 64;
@@ -673,14 +673,14 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         for (PS::S32 i = 0; i < pp.getNumberOfParticleLocal(); i++) {
             if (!pp[i].isDead && pp[i].time != expected_time) {
                 if (n_bad < 10) {
-                    fprintf(stderr, "[DEBUG-TI-ENTRY] rank=%d istep=%d i=%d id=%lld time=%.15e expected=%.15e neighbor=%d isSent=%d id_cluster=%lld\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].time, expected_time,
+                    fprintf(stderr, "[DEBUG-TI-ENTRY] rank=%d istep=%lld i=%d id=%lld time=%.15e expected=%.15e neighbor=%d isSent=%d id_cluster=%lld\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].time, expected_time,
                             pp[i].neighbor.number, (int)pp[i].isSent, (long long)pp[i].id_cluster);
                 }
                 n_bad++;
             }
         }
-        if (n_bad > 0) fprintf(stderr, "[DEBUG-TI-ENTRY] rank=%d istep=%d total_bad=%d\n", PS::Comm::getRank(), istep, n_bad);
+        if (n_bad > 0) fprintf(stderr, "[DEBUG-TI-ENTRY] rank=%d istep=%lld total_bad=%d\n", PS::Comm::getRank(), (long long)istep, n_bad);
     }
 #endif
 
@@ -708,14 +708,14 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
             if (in_list[i]) n_in_list++;
             if (pp[i].neighbor.number && !pp[i].isSent && !in_list[i] && !pp[i].isDead) n_orphan++;
         }
-        fprintf(stderr, "[DEBUG-SNAPSHOT] rank=%d istep=%d n_snap=%d n_ngb_nonzero=%d n_in_list=%d n_orphan=%d\n",
-                PS::Comm::getRank(), istep, n_snap, n_ngb_nonzero, n_in_list, n_orphan);
+        fprintf(stderr, "[DEBUG-SNAPSHOT] rank=%d istep=%lld n_snap=%d n_ngb_nonzero=%d n_in_list=%d n_orphan=%d\n",
+                PS::Comm::getRank(), (long long)istep, n_snap, n_ngb_nonzero, n_in_list, n_orphan);
         if (n_orphan > 0) {
             PS::S32 printed = 0;
             for (PS::S32 i = 0; i < n_snap && printed < 5; i++) {
                 if (pp[i].neighbor.number && !pp[i].isSent && !in_list[i] && !pp[i].isDead) {
-                    fprintf(stderr, "[DEBUG-SNAPSHOT] ORPHAN rank=%d istep=%d i=%d id=%lld neighbor=%d id_cluster=%lld time=%.15e\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].neighbor.number, (long long)pp[i].id_cluster, pp[i].time);
+                    fprintf(stderr, "[DEBUG-SNAPSHOT] ORPHAN rank=%d istep=%lld i=%d id=%lld neighbor=%d id_cluster=%lld time=%.15e\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].neighbor.number, (long long)pp[i].id_cluster, pp[i].time);
                     printed++;
                 }
             }
@@ -830,28 +830,28 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         for (PS::S32 i = 0; i < pp.getNumberOfParticleLocal(); i++) {
             if (!pp[i].isDead && pp[i].time != expected_time && pp[i].time != expected_after) {
                 if (n_bad < 10) {
-                    fprintf(stderr, "[DEBUG-POST-LARGE] rank=%d istep=%d i=%d id=%lld time=%.15e neighbor=%d\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].time, pp[i].neighbor.number);
+                    fprintf(stderr, "[DEBUG-POST-LARGE] rank=%d istep=%lld i=%d id=%lld time=%.15e neighbor=%d\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].time, pp[i].neighbor.number);
                 }
                 n_bad++;
             }
         }
-        if (n_bad > 0) fprintf(stderr, "[DEBUG-POST-LARGE] rank=%d istep=%d total_bad=%d\n", PS::Comm::getRank(), istep, n_bad);
+        if (n_bad > 0) fprintf(stderr, "[DEBUG-POST-LARGE] rank=%d istep=%lld total_bad=%d\n", PS::Comm::getRank(), (long long)istep, n_bad);
     }
     {
         PS::S32 n_changed = 0;
         for (PS::S32 i = 0; i < n_snap; i++) {
             if (ngb_snapshot[i] == 0 && pp[i].neighbor.number != 0 && !in_list[i]) {
                 if (n_changed < 5) {
-                    fprintf(stderr, "[DEBUG-NGBchange-LARGE] rank=%d istep=%d i=%d id=%lld old_ngb=0 new_ngb=%d in_list=0\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].neighbor.number);
+                    fprintf(stderr, "[DEBUG-NGBchange-LARGE] rank=%d istep=%lld i=%d id=%lld old_ngb=0 new_ngb=%d in_list=0\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].neighbor.number);
                 }
                 n_changed++;
             }
         }
         if (n_changed > 0) {
-            fprintf(stderr, "[DEBUG-NGBchange-LARGE] rank=%d istep=%d total_changed=%d\n",
-                    PS::Comm::getRank(), istep, n_changed);
+            fprintf(stderr, "[DEBUG-NGBchange-LARGE] rank=%d istep=%lld total_changed=%d\n",
+                    PS::Comm::getRank(), (long long)istep, n_changed);
         }
     }
 #endif
@@ -977,8 +977,8 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
                 if (ptcl_multi[i][j].isDead) continue;
                 if (ptcl_multi[i][j].time != expected_after_hard) {
                     std::pair<bool,PS::S32> adr = (j < (PS::S32)list_multi.at(i).size()) ? list_multi.at(i).at(j) : std::make_pair(false, -1);
-                    fprintf(stderr, "[DEBUG-SMALL-WRITEBACK] rank=%d istep=%d cluster=%d j=%d id=%lld time=%.15e expected=%.15e is_local=%d id_loc=%d\n",
-                            PS::Comm::getRank(), istep, i, j, (long long)ptcl_multi[i][j].id,
+                    fprintf(stderr, "[DEBUG-SMALL-WRITEBACK] rank=%d istep=%lld cluster=%d j=%d id=%lld time=%.15e expected=%.15e is_local=%d id_loc=%d\n",
+                            PS::Comm::getRank(), (long long)istep, i, j, (long long)ptcl_multi[i][j].id,
                             ptcl_multi[i][j].time, expected_after_hard,
                             (int)adr.first, adr.second);
                 }
@@ -1007,8 +1007,8 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         for (PS::S32 i = 0; i < n_snap; i++) {
             if (ngb_snapshot[i] == 0 && pp[i].neighbor.number != 0 && !in_list[i]) {
                 if (n_changed < 5) {
-                    fprintf(stderr, "[DEBUG-NGBchange-SMALL] rank=%d istep=%d i=%d id=%lld old_ngb=0 new_ngb=%d in_list=0 id_cluster=%lld time=%.15e\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].neighbor.number, (long long)pp[i].id_cluster, pp[i].time);
+                    fprintf(stderr, "[DEBUG-NGBchange-SMALL] rank=%d istep=%lld i=%d id=%lld old_ngb=0 new_ngb=%d in_list=0 id_cluster=%lld time=%.15e\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].neighbor.number, (long long)pp[i].id_cluster, pp[i].time);
                     // Find which cluster wrote to an adjacent index
                     if (n_changed <= 5) {
                         for (PS::S32 ci = 0; ci < (PS::S32)list_multi.size(); ci++) {
@@ -1028,8 +1028,8 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
             }
         }
         if (n_changed > 0) {
-            fprintf(stderr, "[DEBUG-NGBchange-SMALL] rank=%d istep=%d total_changed=%d\n",
-                    PS::Comm::getRank(), istep, n_changed);
+            fprintf(stderr, "[DEBUG-NGBchange-SMALL] rank=%d istep=%lld total_changed=%d\n",
+                    PS::Comm::getRank(), (long long)istep, n_changed);
         }
     }
 #endif
@@ -1074,8 +1074,8 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
                     }
 
                     if (n_not_advanced < 20) {
-                        fprintf(stderr, "[DEBUG-POST-SMALL] MISSED rank=%d istep=%d i=%d id=%lld time=%.15e neighbor=%d isSent=%d id_cluster=%lld cluster_idx=%d cluster_size=%d in_small=%d\n",
-                                PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].time,
+                        fprintf(stderr, "[DEBUG-POST-SMALL] MISSED rank=%d istep=%lld i=%d id=%lld time=%.15e neighbor=%d isSent=%d id_cluster=%lld cluster_idx=%d cluster_size=%d in_small=%d\n",
+                                PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].time,
                                 pp[i].neighbor.number, (int)pp[i].isSent, (long long)pp[i].id_cluster,
                                 cluster_idx, cluster_size, in_small);
                     }
@@ -1083,12 +1083,12 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
                 }
             } else {
                 // Unexpected time value
-                fprintf(stderr, "[DEBUG-POST-SMALL] UNEXPECTED rank=%d istep=%d i=%d id=%lld time=%.15e expected_before=%.15e expected_after=%.15e\n",
-                        PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].time, expected_before, expected_after);
+                fprintf(stderr, "[DEBUG-POST-SMALL] UNEXPECTED rank=%d istep=%lld i=%d id=%lld time=%.15e expected_before=%.15e expected_after=%.15e\n",
+                        PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].time, expected_before, expected_after);
             }
         }
-        if (n_not_advanced > 0) fprintf(stderr, "[DEBUG-POST-SMALL] rank=%d istep=%d n_missed=%d n_in_list=%d n_not_in_list=%d n_advanced=%d n_total=%d\n",
-                                         PS::Comm::getRank(), istep, n_not_advanced, n_in_list, n_not_in_list, n_advanced, (int)pp.getNumberOfParticleLocal());
+        if (n_not_advanced > 0) fprintf(stderr, "[DEBUG-POST-SMALL] rank=%d istep=%lld n_missed=%d n_in_list=%d n_not_in_list=%d n_advanced=%d n_total=%d\n",
+                                         PS::Comm::getRank(), (long long)istep, n_not_advanced, n_in_list, n_not_in_list, n_advanced, (int)pp.getNumberOfParticleLocal());
     }
 #endif
 
@@ -1129,14 +1129,14 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
             if (pp[i].isDead || pp[i].isSent) continue;
             if (pp[i].time != expected_after) {
                 if (n_not_done < 20) {
-                    fprintf(stderr, "[DEBUG-POST-ISO] NOT_DONE rank=%d istep=%d i=%d id=%lld time=%.15e expected=%.15e neighbor=%d id_cluster=%lld\n",
-                            PS::Comm::getRank(), istep, i, (long long)pp[i].id, pp[i].time, expected_after,
+                    fprintf(stderr, "[DEBUG-POST-ISO] NOT_DONE rank=%d istep=%lld i=%d id=%lld time=%.15e expected=%.15e neighbor=%d id_cluster=%lld\n",
+                            PS::Comm::getRank(), (long long)istep, i, (long long)pp[i].id, pp[i].time, expected_after,
                             pp[i].neighbor.number, (long long)pp[i].id_cluster);
                 }
                 n_not_done++;
             }
         }
-        if (n_not_done > 0) fprintf(stderr, "[DEBUG-POST-ISO] rank=%d istep=%d total_not_done=%d\n", PS::Comm::getRank(), istep, n_not_done);
+        if (n_not_done > 0) fprintf(stderr, "[DEBUG-POST-ISO] rank=%d istep=%lld total_not_done=%d\n", PS::Comm::getRank(), (long long)istep, n_not_done);
     }
 #endif
 

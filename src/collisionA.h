@@ -1,7 +1,10 @@
 #pragma once
+#include <cstring>
+#include <cstdlib>
 
 class Collision0{
  public:
+    static PS::S32 seed;   // global random seed (set from the parameter file)
     PS::F64 time;
 
     PS::S64 id_imp;
@@ -150,6 +153,24 @@ class Collision0{
 };
 
 PS::F64 Collision0::m_min = 9.426627927538057e-12;
+PS::S32 Collision0::seed  = 1;
+
+// Random phase of the fragment ring, derived deterministically from the
+// global seed, the colliding particle IDs and the collision time.
+// Unlike drand48(), this is reproducible when collisions are processed
+// concurrently by OpenMP threads.
+inline PS::F64 fragmentPhase(PS::S64 id_imp, PS::S64 id_tar, PS::F64 time)
+{
+    PS::U64 h = (PS::U64)Collision0::seed * 0x9E3779B97F4A7C15ULL;
+    PS::U64 t; std::memcpy(&t, &time, sizeof(t));
+    for ( PS::U64 v : { (PS::U64)id_imp, (PS::U64)id_tar, t } ) {
+        h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+        h *= 0xBF58476D1CE4E5B9ULL;
+        h ^= h >> 31;
+    }
+    unsigned short xs[3] = { (unsigned short)(h), (unsigned short)(h >> 16), (unsigned short)(h >> 32) };
+    return 2. * M_PI * erand48(xs);
+}
 
 
 template <class Tpsys>
@@ -726,7 +747,8 @@ void setFragmentCircle(std::vector<Tp> & pfrag,
                        PS::F64 x_frag,
                        PS::F64 v_frag,
                        PS::F64vec vec1,
-                       PS::F64vec vec2)
+                       PS::F64vec vec2,
+                       PS::F64 theta0)
 {
     PS::S32 n_frag = mass.size();
     PS::F64vec e0 = vec1;
@@ -735,7 +757,6 @@ void setFragmentCircle(std::vector<Tp> & pfrag,
     e1 = e1 / sqrt(e1*e1);
 
     pfrag.clear();
-    PS::F64 theta0 = 2. * M_PI * drand48();
     for ( PS::S32 i=0; i<n_frag; i++ ){
         Tp new_frag;
         new_frag.mass = mass[i];
