@@ -48,14 +48,15 @@ void showGplumGPUVersion(std::string version)
                   << "    \\______________________________________________________________/\n"
                   << "\n"
                   << "     Licence: MIT (see, https://github.com/YotaIshigaki/GPLUM/blob/master/LICENSE)\n"
-                  << "     Licence: MIT (see, https://github.com/tenri-jinno/GPLUM-GPU/LICENSE)\n"
+                  << "     Licence: MIT (see, https://github.com/GPLUM-GPUAdmin/GPLUM-GPU/blob/main/LICENSE)\n"
                   << "\n"
                   << "     Copyright (C) 2020\n"
                   << "       Yota Ishigaki, Junko Kominami, Junichiro Makino,\n"
                   << "       Masaki Fujimoto and Masaki Iwasawa\n"
                   << "\n"
-                  << "     Modified by Tenri Jinno, Yota Ishigaki, Takayuki R. Saitoh, Yoko Funato\n"
-                  << "     and Junichiro Makino (c) 2026 Released under the MIT License.\n";
+                  << "     Modified by Tenri Jinno, Ryutaro Iwakura, Yota Ishigaki, Takayuki R. Saitoh,\n"
+                  << "     Yoko Funato and Junichiro Makino (c) 2026 Released under the MIT License.\n"
+                  << "     Contact: gplumgpu@gmail.com\n";
     }
 }
 
