@@ -467,8 +467,6 @@ public:
             PS::F64 eta = 0.5 * (alpha_gas + beta_gas) * cs_vk * cs_vk;
             PS::F64vec vgas = (1.0 - eta)*vkep;
 
-            // Single explicit evaluation at the current velocity (startup /
-            // re-initialization force; no midpoint correction needed here)
             PS::F64vec agd = gasAcc(pp[i], pp[i].vel, r, r_inv, rho_gas, cs_vk, vgas);
             if (clear) pp[i].acc_gd = agd;
             else       pp[i].acc_gd += agd;
@@ -511,7 +509,7 @@ public:
             const PS::F64vec a_grav = pp[i].acc;
 #endif
             const PS::F64vec agd0  = gasAcc(pp[i], pp[i].vel, r, r_inv, rho_gas, cs_vk, vgas);
-            const PS::F64vec v_mid = pp[i].vel + 0.25*FP_t::dt_tree*(a_grav + agd0);
+            const PS::F64vec v_mid = pp[i].vel + 0.5*FP_t::dt_tree*(a_grav + agd0);
             const PS::F64vec agd   = gasAcc(pp[i], v_mid, r, r_inv, rho_gas, cs_vk, vgas);
             if (clear) pp[i].acc_gd = agd;
             else       pp[i].acc_gd += agd;
