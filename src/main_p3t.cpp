@@ -79,6 +79,12 @@ using Tree_t = PS::TreeForForce<MY_SEARCH_MODE, Force_t, EPI_t, EPJ_t, Moment_t,
 using Tree_t = PS::TreeForForce<MY_SEARCH_MODE, Force_t, EPI_t, EPJ_t, Moment_t, Moment_t, SPJ_t, PS::CALC_DISTANCE_TYPE_NORMAL>;
 #endif
 #define MY_INTERACTION_LIST_MODE PS::MAKE_LIST
+// The soft calculation inside the loop keeps its interaction lists so that the re-calculation after collisions (same positions, changed masses) can reuse them.
+#ifdef REUSE_INTERACTION_LIST
+#define MAIN_LIST_MODE PS::MAKE_LIST_FOR_REUSE
+#else
+#define MAIN_LIST_MODE MY_INTERACTION_LIST_MODE
+#endif
 #ifdef USE_P2P_FAST
 #define MY_EXCHANGE_LET_MODE PS::EXCHANGE_LET_P2P_FAST
 #else
@@ -363,8 +369,6 @@ int main(int argc, char *argv[])
     PS::S32 n_cluster        = 0;
     PS::S32 n_isoparticle    = 0;
 #ifdef WEIGHTED_DECOMP
-    // selfWorkTotal() snapshot at the previous weighted decomposition; the
-    // weight passed to FDPS is the work done since then (see time.h).
     PS::F64 w_last_decomp    = 0.;
 #endif
     
@@ -456,7 +460,7 @@ int main(int argc, char *argv[])
     /*  File Open   */
     //////////////////
     std::ofstream fout_eng;
-    std::ofstream fout_col;
+    AsyncRecordWriter<Collision> fout_col;   // collision records: written by a background thread on rank 0
     std::ofstream fout_rem;
     char sout_eng[256];
     char sout_col[256];
@@ -468,12 +472,12 @@ int main(int argc, char *argv[])
         sprintf(sout_rem, "%s/remove%06d.dat",    dir_name, isnap+1);
         if ( time_sys == 0. ) {
             fout_eng.open(sout_eng, std::ios::out);
-            fout_col.open(sout_col, std::ios::out);
+            fout_col.open(sout_col, false);
             fout_rem.open(sout_rem, std::ios::out);
         } else {
             // restart: keep the records already written in this snapshot interval
             fout_eng.open(sout_eng, std::ios::app);
-            fout_col.open(sout_col, std::ios::app);
+            fout_col.open(sout_col, true);
             fout_rem.open(sout_rem, std::ios::app);
         }
     }
@@ -485,7 +489,7 @@ int main(int argc, char *argv[])
     /*  Preparation Before Loop   */
     ////////////////////////////////
     e_now.calcEnergy(system_grav);
-    if ( !param.bHeader && !param.bRestart ) e_init = e_now;
+    if ( ( !param.bHeader && !param.bRestart ) || e_init.etot == 0. ) e_init = e_now;
     PS::F64 de =  e_now.calcEnergyError(e_init);
     
     Wtime wtime;
@@ -501,6 +505,34 @@ int main(int argc, char *argv[])
     isnap ++;
     
     
+    // Soft force on the whole system with the given interaction-list mode.
+    auto calcSoftForce = [&](const PS::INTERACTION_LIST_MODE mode) {
+#ifdef ENABLE_GPU_CUDA
+        tree_grav.calcForceAllAndWriteBackMultiWalkIndex(
+            DispatchKernelIndex,
+            RetrieveKernel,
+            1,
+            system_grav,
+            dinfo,
+            N_WALK_LIMIT,
+            true,
+            mode);
+#else
+        tree_grav.calcForceAllAndWriteBack(calcForceEPEPWithSearch(),
+                                           calcForceEPSP(),
+                                           system_grav,
+                                           dinfo,
+                                           true, mode, false);
+#endif
+    };
+
+    std::vector<PS::S32> dead_list;
+    // Output tests, shared by the output section and by the list-reuse decision
+    // (dead particles must never reach a snapshot).
+    auto isSnapStep    = [&](const PS::F64 t) { return t >= param.dt_snap*isnap; };
+    auto isSnapTmpStep = [&](const PS::F64 t) { return fmod(t, param.dt_snap_tmp) < 1.e-10 * param.dt_snap_tmp; };
+    auto isEndStep     = [&](const PS::F64 t) { return t >= param.t_end - 1.e-14 * fabs(param.t_end); };
+
     //////////////////////
     ///   Loop Start
     PS::S32 n_loop_executed = 0;
@@ -518,7 +550,7 @@ int main(int argc, char *argv[])
         
         n_loc = system_grav.getNumberOfParticleLocal();
 
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.start_soft = PS::GetWtime();
 #ifdef CALC_WTIME
         wtime.lap(wtime.start_soft);
@@ -545,7 +577,7 @@ int main(int argc, char *argv[])
 #ifdef CALC_WTIME
         wtime.calc_soft_force_self += wtime.peek(PS::GetWtime());
 #endif
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.end_soft = wtime.start_hard = PS::GetWtime();
         wtime.soft += wtime.soft_step = wtime.end_soft - wtime.start_soft;
 #ifdef CALC_WTIME
@@ -565,20 +597,33 @@ int main(int argc, char *argv[])
         bool check = true;
         bool check_loc = true;
         PS::S32 TAG = 32;
+#ifdef CALC_WTIME
+        PS::F64 t_cluster_sync = 0.;
+#endif
         while ( check ) {
             NList.createNeighborCluster(system_grav);
             NList.inputExData(system_grav);
             check_loc = NList.exchangeExData(system_grav, TAG);
+#ifdef CALC_WTIME
+            const PS::F64 t_sync0 = PS::GetWtime();
+#endif
             check = PS::Comm::synchronizeConditionalBranchOR(check_loc);
-            //PS::Comm::barrier();
+#ifdef CALC_WTIME
+            t_cluster_sync += PS::GetWtime() - t_sync0;
+#endif
             TAG ++ ;
         }
 
         NList.selectSendRecvParticle(system_grav);
         
 #ifdef CALC_WTIME
-        wtime.create_cluster_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        {
+            const PS::F64 t_region = wtime.peek(PS::GetWtime());
+            wtime.create_cluster_self += t_region;
+            wtime.create_cluster_wait += NList.wtime_wait + t_cluster_sync;
+            wtime.create_cluster_own  += t_region - NList.wtime_wait - t_cluster_sync;
+        }
+        WTIME_SYNC();
         wtime.create_cluster += wtime.create_cluster_step = wtime.lap(PS::GetWtime());
 #endif
 
@@ -602,7 +647,7 @@ int main(int argc, char *argv[])
         
 #ifdef CALC_WTIME
         wtime.communication_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.communication_step = wtime.lap(PS::GetWtime());
 #endif
     
@@ -614,33 +659,47 @@ int main(int argc, char *argv[])
         system_hard.clear();
         system_hard.reserve_hard(2 * (n_with_ngb + system_ex.getNumberOfParticleRecv()));
         n_in = system_hard.makeList(system_grav, system_ex);
+#ifdef CALC_WTIME
+        const PS::F64 t_hard_own0 = PS::GetWtime();
+#endif
         n_out = system_hard.timeIntegrate(system_grav, system_ex,
                                           NList.n_list, istep);
+#ifdef CALC_WTIME
+        const PS::F64 t_hard_own = PS::GetWtime() - t_hard_own0;
+#endif
         //system_hard.showParticleID();
         assert( n_in == n_out ); 
-        assert( n_loc == system_hard.getNumberOfParticleLocal()-system_hard.getNumberOfFragmentLocal()
+        assert( n_loc - (PS::S32)dead_list.size() == system_hard.getNumberOfParticleLocal()-system_hard.getNumberOfFragmentLocal()
                 +system_ex.getNumberOfParticleSend()-system_ex.getNumberOfParticleRecv() );
             
-        //PS::Comm::barrier();
-        n_col  = system_hard.getNumberOfCollisionGlobal();
+        const bool with_stats = isSnapStep( (istep+1) * FP_t::dt_tree );
+        PS::F64 edisp_hard_glb = 0., edisp_d_hard_glb = 0.;
+#ifdef CALC_WTIME
+        const PS::F64 t_hard_red0 = PS::GetWtime();
+#endif
+        system_hard.reduceGlobal(n_col, edisp_hard_glb, edisp_d_hard_glb, with_stats,
+                                 n_largestcluster, n_cluster, n_isoparticle);
+#ifdef CALC_WTIME
+        const PS::F64 t_hard_red = PS::GetWtime() - t_hard_red0;
+#endif
         if ( n_col ) n_frag = system_hard.addFragment2ParticleSystem(system_grav, system_ex,
                                                                      id_next, fout_col);
 
         n_col_tot   += n_col;
         n_frag_tot  += n_frag;
-        e_now.edisp += system_hard.getEnergyDissipationGlobal();
+        e_now.edisp += edisp_hard_glb;
 #ifdef OUTPUT_DETAIL
-        edisp_d      = system_hard.getHardEnergyDissipationGlobal();
+        edisp_d      = edisp_d_hard_glb;
 #endif
-        if( time_sys+FP_t::dt_tree  >= param.dt_snap*isnap ){
-            n_largestcluster = system_hard.getNumberOfParticleInLargestClusterGlobal();
-            n_cluster        = system_hard.getNumberOfClusterGlobal();
-            n_isoparticle    = system_hard.getNumberOfIsolatedParticleGlobal();
-        }
 
 #ifdef CALC_WTIME
+        wtime.calc_hard_force_own  += t_hard_own;
+        wtime.calc_hard_force_wait += t_hard_red;
+        wtime.noteHardStep(PS::Comm::getMaxValue(t_hard_own),
+                           system_hard.t_cluster_longest, system_hard.n_cluster_longest,
+                           system_hard.ncol_cluster_longest, istep);
         wtime.calc_hard_force_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.calc_hard_force += wtime.calc_hard_force_step = wtime.lap(PS::GetWtime());
 #endif
 #ifdef PARTICLE_SIMULATOR_MPI_PARALLEL
@@ -656,7 +715,7 @@ int main(int argc, char *argv[])
 #ifdef CALC_WTIME
         wtime.communication_self += wtime.peek(PS::GetWtime());
 #endif
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.end_hard = wtime.start_soft = PS::GetWtime();
         wtime.hard += wtime.hard_step = wtime.end_hard - wtime.start_hard;
 #ifdef CALC_WTIME
@@ -672,31 +731,20 @@ int main(int argc, char *argv[])
         /*   Calculate Soft   */
         ////////////////////////
 
+        if ( !dead_list.empty() ) {
+            removeDeadParticles(system_grav, dead_list);
+            dead_list.clear();
+        }
+        n_loc = system_grav.getNumberOfParticleLocal();
 #ifdef USE_POLAR_COORDINATE
         setPosPolar(system_grav);
 #endif
         system_grav.exchangeParticle(dinfo);
         setIDLocalAndMyrank(system_grav, NList);
-#ifdef ENABLE_GPU_CUDA
-        tree_grav.calcForceAllAndWriteBackMultiWalkIndex(
-            DispatchKernelIndex,
-            RetrieveKernel,
-            1,
-            system_grav,
-            dinfo,
-            N_WALK_LIMIT,
-            true,
-            MY_INTERACTION_LIST_MODE);
-#else
-        tree_grav.calcForceAllAndWriteBack(calcForceEPEPWithSearch(),
-                                           calcForceEPSP(),
-                                           system_grav,
-                                           dinfo,
-                                           true, MY_INTERACTION_LIST_MODE, false);
-#endif
+        calcSoftForce(MAIN_LIST_MODE);
 #ifdef CALC_WTIME
         wtime.calc_soft_force_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.calc_soft_force += wtime.calc_soft_force_step = wtime.lap(PS::GetWtime());
 #endif
         //NList.initializeList(system_grav);
@@ -706,7 +754,7 @@ int main(int argc, char *argv[])
 #endif
 #ifdef CALC_WTIME
         wtime.neighbor_search_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.neighbor_search += wtime.neighbor_search_step = wtime.lap(PS::GetWtime());
 #endif
         
@@ -748,24 +796,34 @@ int main(int argc, char *argv[])
         ///////////////
         /*   Merge   */
         ///////////////
-        if ( n_col ) {
-            MergeParticle(system_grav, n_col, e_now.edisp);
-        }
+        const bool reset_now = ( istep % param.reset_step == param.reset_step-1 );
 
-        // Remove Particle Out Of Boundary
+        const PS::F64 time_next = (istep+1) * FP_t::dt_tree;
+        const bool output_now = isSnapStep(time_next) || isSnapTmpStep(time_next) || isEndStep(time_next);
+#ifdef REUSE_INTERACTION_LIST
+        const bool reuse_candidate = ( n_col > 0 ) && ( n_frag == 0 ) && !reset_now && !output_now;
+#else
+        const bool reuse_candidate = false;
+#endif
         n_remove = removeParticlesOutOfBoundary(system_grav, e_now.edisp, param.r_max, param.r_min, fout_rem);
+        const bool reuse_lists = reuse_candidate && ( n_remove == 0 );
+
+        if ( n_col ) {
+            MergeParticle(system_grav, n_col, e_now.edisp, !reuse_lists, dead_list);
+        }
 
         ///////////////////////////
         /*   Re-Calculate Soft   */
         ///////////////////////////
-        if ( n_col || n_remove || istep % param.reset_step == param.reset_step-1 ) {
-            if( istep % param.reset_step == param.reset_step-1 ) {
+        if ( n_col || n_remove || reset_now ) {
+            if( reset_now ) {
 #ifdef USE_POLAR_COORDINATE
                 setPosPolar(system_grav);
 #endif
 #ifdef WEIGHTED_DECOMP
                 {
-                    PS::F64 w_now = wtime.selfWorkTotal();
+                    PS::F64 w_now = wtime.ownWorkTotal(tree_grav.getTimeProfile(),
+                                                       system_grav.getTimeProfile());
                     PS::F64 w = w_now - w_last_decomp + 1.e-10;
                     w_last_decomp = w_now;
                     PS::F64 w_max = PS::Comm::getMaxValue(w);
@@ -786,47 +844,72 @@ int main(int argc, char *argv[])
             }
                 
             // Reset Number Of Particles
-            n_tot = system_grav.getNumberOfParticleGlobal();
+            {
+                // alive particles only: the dead partners may still be in the system
+                const PS::S64 n_alive_loc = (PS::S64)system_grav.getNumberOfParticleLocal() - (PS::S64)dead_list.size();
+                n_tot = PS::Comm::getSum(n_alive_loc);
+            }
             n_loc = system_grav.getNumberOfParticleLocal();
             
 #ifdef CALC_WTIME
-            PS::Comm::barrier();
-            wtime.lap(PS::GetWtime());
+            WTIME_SYNC();
+            wtime.merge_sync_wait += wtime.lap(PS::GetWtime());
+            const PS::TimeProfile tprof_recalc0 = tree_grav.getTimeProfile();
+            const PS::TimeProfile sprof_recalc0 = system_grav.getTimeProfile();
 #endif
             setIDLocalAndMyrank(system_grav, NList);
             setCutoffRadii(system_grav);
-#ifdef ENABLE_GPU_CUDA
-            tree_grav.calcForceAllAndWriteBackMultiWalkIndex(
-                DispatchKernelIndex,
-                RetrieveKernel,
-                1,
-                system_grav,
-                dinfo,
-                N_WALK_LIMIT,
-                true,
-                MY_INTERACTION_LIST_MODE);
+#ifdef REUSE_DEBUG_MAKE_LIST
+            calcSoftForce(MY_INTERACTION_LIST_MODE);   // debug: deferred removal but freshly built lists
 #else
-            tree_grav.calcForceAllAndWriteBack(calcForceEPEPWithSearch(),
-                                               calcForceEPSP(),
-                                               system_grav,
-                                               dinfo,
-                                               true, MY_INTERACTION_LIST_MODE, false);
+            calcSoftForce(reuse_lists ? PS::REUSE_LIST : MY_INTERACTION_LIST_MODE);
+#endif
+#ifdef REUSE_LIST_CHECK
+            if ( reuse_lists ) {
+                // Self-check: redo the force with freshly built lists and compare.
+                std::vector<PS::F64vec> acc_r(n_loc);
+                std::vector<PS::F64>    phi_r(n_loc);
+                std::vector<PS::S32>    ngb_r(n_loc);
+                for ( PS::S32 i=0; i<n_loc; i++ ) {
+                    acc_r[i] = system_grav[i].acc; phi_r[i] = system_grav[i].phi;
+                    ngb_r[i] = system_grav[i].neighbor.number;
+                }
+                calcSoftForce(MY_INTERACTION_LIST_MODE);
+                PS::F64 dmax = 0.; PS::S32 n_ngb_diff = 0;
+                for ( PS::S32 i=0; i<n_loc; i++ ) {
+                    const PS::F64vec da = system_grav[i].acc - acc_r[i];
+                    const PS::F64 d = sqrt(da*da) / (sqrt(system_grav[i].acc*system_grav[i].acc) + 1.e-300);
+                    const PS::F64 dp = fabs(system_grav[i].phi - phi_r[i]) / (fabs(system_grav[i].phi) + 1.e-300);
+                    dmax = std::max(dmax, std::max(d, dp));
+                    if ( system_grav[i].neighbor.number != ngb_r[i] ) n_ngb_diff ++;
+                }
+                const PS::F64 dmax_g = PS::Comm::getMaxValue(dmax);
+                const PS::S32 ndiff_g = PS::Comm::getSum(n_ngb_diff);
+                if ( PS::Comm::getRank() == 0 )
+                    std::cout << "REUSE_LIST_CHECK: step " << istep
+                              << "  max rel diff (acc, phi) = " << std::scientific << dmax_g
+                              << "  neighbor-count mismatches = " << ndiff_g << std::endl;
+            }
 #endif
 #ifdef CALC_WTIME
             wtime.calc_soft_force_self += wtime.peek(PS::GetWtime());
-            PS::Comm::barrier();
+            WTIME_SYNC();
             PS::F64 time_tmp = wtime.lap(PS::GetWtime());
             wtime.calc_soft_force_step += time_tmp;
             wtime.calc_soft_force += time_tmp;
 #endif
             //NList.initializeList(system_grav);
             correctForceLongInitial(system_grav, tree_grav, NList, n_ngb_tot, n_with_ngb);
+#ifdef CALC_WTIME
+            wtime.addRecalcProfile(tree_grav.getTimeProfile(), system_grav.getTimeProfile(),
+                                   tprof_recalc0, sprof_recalc0, reuse_lists);
+#endif
 #ifdef INDIRECT_TERM
     calcIndirectTerm(system_grav);
 #endif
 #ifdef CALC_WTIME
             wtime.neighbor_search_self += wtime.peek(PS::GetWtime());
-            PS::Comm::barrier();
+            WTIME_SYNC();
             time_tmp = wtime.lap(PS::GetWtime());
             wtime.neighbor_search_step += time_tmp;
             wtime.neighbor_search += time_tmp;
@@ -845,7 +928,7 @@ int main(int argc, char *argv[])
 #ifdef CALC_WTIME
         wtime.calc_soft_force_self += wtime.peek(PS::GetWtime());
 #endif
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.now = wtime.end_soft = PS::GetWtime();
         wtime.soft += wtime.end_soft - wtime.start_soft;
         wtime.soft_step +=  wtime.end_soft - wtime.start_soft;
@@ -882,7 +965,7 @@ int main(int argc, char *argv[])
             //PRC(ephi); PRC(ephi_s); PRL(ephi_d);
         }
                 
-        if( time_sys  >= param.dt_snap*isnap ){
+        if( isSnapStep(time_sys) ){
             outputStep(system_grav, time_sys, e_init, e_now, de,
                        n_col_tot, n_frag_tot, dir_name, isnap, id_next, fout_eng,
                        wtime, n_largestcluster, n_cluster, n_isoparticle);
@@ -898,12 +981,12 @@ int main(int argc, char *argv[])
                 fout_rem.close();
                 sprintf(sout_col, "%s/collision%06d.dat", dir_name, isnap);
                 sprintf(sout_rem, "%s/remove%06d.dat",    dir_name, isnap);
-                fout_col.open(sout_col, std::ios::out);
+                fout_col.open(sout_col, false);
                 fout_rem.open(sout_rem, std::ios::out);
             }
         }
 
-        if( fmod(time_sys, param.dt_snap_tmp) < 1.e-10 * param.dt_snap_tmp ){
+        if( isSnapTmpStep(time_sys) ){
             makeSnapTmp(system_grav, time_sys, e_init, e_now, dir_name, id_next);
 
             bool wtime_over = PS::Comm::synchronizeConditionalBranchOR(
@@ -912,10 +995,10 @@ int main(int argc, char *argv[])
         }
 
         // Termination check (outside snapshot boundary for robustness against FP equality miss)
-        if ( time_sys >= param.t_end - 1.e-14 * fabs(param.t_end) ) break;
+        if ( isEndStep(time_sys) ) break;
 #ifdef CALC_WTIME
         wtime.output_self += wtime.peek(PS::GetWtime());
-        PS::Comm::barrier();
+        WTIME_SYNC();
         wtime.output += wtime.output_step = wtime.lap(PS::GetWtime());
 #endif
     }
@@ -925,7 +1008,7 @@ int main(int argc, char *argv[])
 
     if ( PS::Comm::getRank() == 0 ) {
         fout_eng.close();
-        fout_col.close();
+        fout_col.finish();     // flush the queued collision records and stop the writer thread
         fout_rem.close();
     }
     

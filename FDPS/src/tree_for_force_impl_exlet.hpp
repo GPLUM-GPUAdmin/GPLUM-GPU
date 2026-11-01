@@ -162,7 +162,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         BarrierForMeasure(comm_info_);
         t0 = GetWtime();
         comm_info_.allGather(&my_top_geo, 1, top_geo.getPointer());
-        time_profile_.let_communication_1 += GetWtime() - t0;
+        {
+            const F64 dt = GetWtime() - t0;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_allgather_1 += dt;
+        }
         BarrierForMeasure(comm_info_);
         t0 = GetWtime();
         FindScatterParticleLong<TSM, TreeCellLoc, TreeParticle, Tepj, Tspj, TopGeometry<TreeCellLoc, TSM>, MortonKey<typename TSM::mkey_type>,
@@ -173,7 +177,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         time_profile_.construct_let_1 += GetWtime() - t0;
         t0 = GetWtime();
         ExchangeNumberLong(comm_table_.n_ep_send_, comm_table_.n_ep_recv_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_, comm_info_);
-        time_profile_.let_communication_1 += GetWtime() - t0;
+        {
+            const F64 dt = GetWtime() - t0;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_exchange_n_1 += dt;
+        }
         comm_table_.n_ep_send_tot_ = comm_table_.adr_ep_send_.size();
         comm_table_.n_sp_send_tot_ = comm_table_.adr_sp_send_.size();
         comm_table_.n_ep_recv_tot_ = comm_table_.n_sp_recv_tot_ = 0;
@@ -200,7 +208,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
                                  epj_org_, n_loc_tot_, tc_loc_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_, comm_table_.n_sp_per_image_,
                                  comm_table_.adr_sp_send_, spj_org_, comm_table_.shift_per_image_, comm_table_.n_image_per_proc_, comm_info_);
 #endif
-    time_profile_.let_communication_1 += GetWtime() - t0;
+    {
+        const F64 dt = GetWtime() - t0;
+        time_profile_.let_communication_1 += dt;
+        time_profile_.let_comm_data_1 += dt;
+    }
     //time_profile_.exchange_LET_1st += GetWtime() - time_offset;
     // comm_table_.dump();
 
@@ -244,7 +256,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         top_spj.resizeNoInitialize(n_proc);
         const F64 time_offset_exchange_top_moment = GetWtime();
         comm_info_.allGather(&my_top_spj, 1, top_spj.getPointer());
-        time_profile_.let_communication_1 += GetWtime() - time_offset_exchange_top_moment;
+        {
+            const F64 dt = GetWtime() - time_offset_exchange_top_moment;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_allgather_1 += dt;
+        }
         //time_profile_.make_LET_1st__exchange_top_moment += GetWtime() - time_offset_exchange_top_moment;
     }
     if (!flag_reuse) {
@@ -254,7 +270,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         const F64 time_offset_exchange_top_moment = GetWtime();
         // Comm::allGather(&my_top_moment, 1, top_moment.getPointer());
         comm_info_.allGather(&my_top_moment, 1, top_moment.getPointer());
-        time_profile_.let_communication_1 += GetWtime() - time_offset_exchange_top_moment;
+        {
+            const F64 dt = GetWtime() - time_offset_exchange_top_moment;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_allgather_1 += dt;
+        }
         //time_profile_.make_LET_1st__exchange_top_moment += GetWtime() - time_offset_exchange_top_moment;
         const F64 time_offset_find_particle = GetWtime();
         FindScatterParticleP2P<TSM, TreeCellLoc, TreeParticle, Tepj, Tspj, TopMoment<Tspj, TreeCellLoc, TSM>, MortonKey<typename TSM::mkey_type>,
@@ -268,7 +288,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         const F64 time_offset_exchange_n = GetWtime();
         ExchangeNumberLong(comm_table_.n_ep_send_, comm_table_.n_ep_recv_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_, comm_table_.rank_send_,
                            comm_table_.rank_recv_, comm_info_);
-        time_profile_.let_communication_1 += GetWtime() - time_offset_exchange_n;
+        {
+            const F64 dt = GetWtime() - time_offset_exchange_n;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_exchange_n_1 += dt;
+        }
         //time_profile_.make_LET_1st__exchange_n += GetWtime() - time_offset_exchange_n;
 
         comm_table_.n_ep_send_tot_ = comm_table_.adr_ep_send_.size();
@@ -292,7 +316,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
                                     comm_table_.adr_ep_send_, epj_org_, n_loc_tot_, tc_loc_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_,
                                     comm_table_.n_sp_per_image_, comm_table_.adr_sp_send_, spj_org_, comm_table_.shift_per_image_,
                                     comm_table_.n_image_per_proc_, comm_table_.rank_send_, comm_table_.rank_recv_, comm_info_);
-    time_profile_.let_communication_1 += GetWtime() - time_offset;
+    {
+        const F64 dt = GetWtime() - time_offset;
+        time_profile_.let_communication_1 += dt;
+        time_profile_.let_comm_data_1 += dt;
+    }
     //time_profile_.exchange_LET_1st__icomm_ptcl += wtime_ex_let_comm;
     const auto spj_offset = spj_org_.size();
     const auto n_write = comm_table_.rank_recv_allgather_.size();
@@ -351,7 +379,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
         const F64 time_offset_exchange_n = GetWtime();
         ExchangeNumberLong(comm_table_.n_ep_send_, comm_table_.n_ep_recv_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_, comm_table_.rank_send_,
                            comm_table_.rank_recv_, comm_info_);
-        time_profile_.let_communication_1 += GetWtime() - time_offset_exchange_n;
+        {
+            const F64 dt = GetWtime() - time_offset_exchange_n;
+            time_profile_.let_communication_1 += dt;
+            time_profile_.let_comm_exchange_n_1 += dt;
+        }
         //time_profile_.make_LET_1st__exchange_n += GetWtime() - time_offset_exchange_n;
         comm_table_.n_ep_send_tot_ = comm_table_.adr_ep_send_.size();
         comm_table_.n_sp_send_tot_ = comm_table_.adr_sp_send_.size();
@@ -374,7 +406,11 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
                                     comm_table_.adr_ep_send_, epj_org_, n_loc_tot_, tc_loc_, comm_table_.n_sp_send_, comm_table_.n_sp_recv_,
                                     comm_table_.n_sp_per_image_, comm_table_.adr_sp_send_, spj_org_, comm_table_.shift_per_image_,
                                     comm_table_.n_image_per_proc_, comm_table_.rank_send_, comm_table_.rank_recv_, wtime_ex_let_comm);
-    time_profile_.let_communication_1 += GetWtime() - time_offset;
+    {
+        const F64 dt = GetWtime() - time_offset;
+        time_profile_.let_communication_1 += dt;
+        time_profile_.let_comm_data_1 += dt;
+    }
     //time_profile_.exchange_LET_1st__icomm_ptcl += wtime_ex_let_comm;
     //time_profile_.exchange_LET_1st += GetWtime() - time_offset;
 }

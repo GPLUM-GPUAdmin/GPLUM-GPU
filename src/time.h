@@ -5,6 +5,12 @@
 #include <sstream>          // ostringstream (per-line rank statistics)
 #include <sys/resource.h>   // getrusage (peak RSS)
 
+#ifdef WTIME_BARRIER
+#define WTIME_SYNC() PS::Comm::barrier()
+#else
+#define WTIME_SYNC() ((void)0)
+#endif
+
 #if defined(WEIGHTED_DECOMP) && !defined(CALC_WTIME)
 #error "WEIGHTED_DECOMP requires calc_time = yes (CALC_WTIME): the per-rank domain weight is measured with the self timers."
 #endif
@@ -67,6 +73,55 @@ public:
     PS::F64 communication_self;
     PS::F64 output_self;
 
+    // Own work with no collective inside (comparable across ranks):
+    PS::F64 calc_hard_force_own;    // HardSystem::timeIntegrate only
+    PS::F64 calc_hard_force_wait;   // reduction after the hard integration
+    PS::F64 create_cluster_own;     // cluster construction minus MPI waits
+    PS::F64 create_cluster_wait;    // MPI waits + allreduces in cluster construction
+    PS::F64 merge_sync_wait;        // energy sum, boundary removal and merge between the
+                                    // neighbor search and the re-calculation (collectives only:
+                                    // absorbs the neighbor-search imbalance; not in Self Times)
+
+    // Hard-part tail diagnostics: sum over steps of the per-step maximum over
+    // ranks of the integration time (what every rank waits for), the longest
+    // single cluster per step (sum) and the longest cluster of the run.
+    PS::F64 hard_stepmax_sum;          // sum_step max_rank(own)
+    PS::F64 cluster_longest_sum;       // sum_step (longest cluster on this rank)
+    PS::F64 cluster_longest_run;       // longest single cluster of the run on this rank
+    PS::S32 cluster_longest_run_n;     // its size
+    PS::S32 cluster_longest_run_ncol;  // its collisions
+    PS::S64 cluster_longest_run_step;  // its step
+    void noteHardStep(const PS::F64 own_stepmax, const PS::F64 t_cl, const PS::S32 n_cl,
+                      const PS::S32 ncol_cl, const PS::S64 istep) {
+        hard_stepmax_sum    += own_stepmax;
+        cluster_longest_sum += t_cl;
+        if ( t_cl > cluster_longest_run ) {
+            cluster_longest_run = t_cl; cluster_longest_run_n = n_cl;
+            cluster_longest_run_ncol = ncol_cl; cluster_longest_run_step = istep;
+        }
+    }
+
+    // FDPS cost of the soft re-calculation after collisions (share of the "Tree For Force" items below), and how many of them reused the lists.
+    static const PS::S32 N_RECALC = 10;
+    PS::F64 recalc_val[N_RECALC];
+    PS::S64 n_recalc, n_recalc_reuse;
+    void addRecalcProfile(const PS::TimeProfile & t1, const PS::TimeProfile & s1,
+                          const PS::TimeProfile & t0, const PS::TimeProfile & s0,
+                          const bool reuse) {
+        recalc_val[0] += t1.calc_force_all - t0.calc_force_all;
+        recalc_val[1] += t1.construct_lt - t0.construct_lt;
+        recalc_val[2] += t1.construct_gt - t0.construct_gt;
+        recalc_val[3] += t1.let_communication_1 - t0.let_communication_1;
+        recalc_val[4] += t1.construct_interaction_list - t0.construct_interaction_list;
+        recalc_val[5] += t1.calculate_force - t0.calculate_force;
+        recalc_val[6] += s1.exchange_particle - s0.exchange_particle;
+        recalc_val[7] += t1.let_comm_allgather_1 - t0.let_comm_allgather_1;
+        recalc_val[8] += t1.let_comm_exchange_n_1 - t0.let_comm_exchange_n_1;
+        recalc_val[9] += t1.let_comm_data_1 - t0.let_comm_data_1;
+        n_recalc ++;
+        if ( reuse ) n_recalc_reuse ++;
+    }
+
     PS::F64 laptime;
 
     PS::F64 lap(PS::F64 time_now){
@@ -81,6 +136,19 @@ public:
         return calc_hard_force_self + create_cluster_self + communication_self
              + calc_soft_force_self + neighbor_search_self;
     }
+
+    static PS::F64 softOwnWork(const PS::TimeProfile & tp, const PS::TimeProfile & sp) {
+        return tp.sort_particle_lt + tp.link_cell_lt + tp.set_moment_lt
+             + tp.construct_gt + tp.set_moment_gt
+             + tp.construct_ipg + tp.construct_interaction_list + tp.calculate_force
+             + tp.construct_let_1 + tp.construct_let_2
+             + sp.exchange_particle_search;
+    }
+    // Domain weight: own work only (no waiting inside), unlike selfWorkTotal().
+    PS::F64 ownWorkTotal(const PS::TimeProfile & tp, const PS::TimeProfile & sp) const {
+        return calc_hard_force_own + create_cluster_own + communication_self
+             + neighbor_search_self + softOwnWork(tp, sp);
+    }
 #endif
 
     Wtime(){
@@ -93,6 +161,12 @@ public:
             = create_cluster_step = communication_step = output_step = 0.;
         calc_soft_force_self = neighbor_search_self = calc_hard_force_self
             = create_cluster_self = communication_self = output_self = 0.;
+        calc_hard_force_own = calc_hard_force_wait = create_cluster_own = create_cluster_wait = 0.;
+        merge_sync_wait = 0.;
+        for ( PS::S32 k=0; k<N_RECALC; k++ ) recalc_val[k] = 0.;
+        n_recalc = n_recalc_reuse = 0;
+        hard_stepmax_sum = cluster_longest_sum = cluster_longest_run = 0.;
+        cluster_longest_run_n = cluster_longest_run_ncol = 0; cluster_longest_run_step = 0;
 #endif
     }
 
@@ -123,6 +197,43 @@ void Wtime::showTime(char * dir_name,
 
     const PS::S32 my_rank_self = PS::Comm::getRank();
     const PS::S32 n_proc_self  = PS::Comm::getNumberOfProc();
+    const PS::S32 n_own = 6;
+    const char * own_name[n_own] = { "Hard Integrate (own)", "Hard Reduction (wait)",
+                                     "Cluster Build (own)  ", "Cluster Comm (wait)  ", "Soft Own (FDPS)      ",
+                                     "Merge/Energy (sync)  " };
+    PS::F64 own_val[n_own] = { calc_hard_force_own, calc_hard_force_wait,
+                               create_cluster_own,  create_cluster_wait,
+                               softOwnWork(time_prof_t, time_prof_s),
+                               merge_sync_wait };
+    PS::F64 own_max[n_own], own_avg[n_own], own_std[n_own];
+    int     own_argmax[n_own];
+    for ( PS::S32 k=0; k<n_own; k++ ){
+        PS::Comm::getMaxValue(own_val[k], (int)my_rank_self, own_max[k], own_argmax[k]);
+        own_avg[k] = PS::Comm::getSum(own_val[k]) / n_proc_self;
+        own_std[k] = getStdDevOverRanks(own_val[k], own_avg[k], n_proc_self);
+    }
+    PS::F64 cl_sum_max, cl_sum_avg, cl_run_max; int cl_sum_argmax, cl_run_argmax;
+    PS::Comm::getMaxValue(cluster_longest_sum, (int)my_rank_self, cl_sum_max, cl_sum_argmax);
+    cl_sum_avg = PS::Comm::getSum(cluster_longest_sum) / n_proc_self;
+    PS::Comm::getMaxValue(cluster_longest_run, (int)my_rank_self, cl_run_max, cl_run_argmax);
+    // size / collisions / step of the run's longest cluster (from the rank that holds it)
+    PS::F64 cl_run_info_loc[3] = { 0., 0., 0. };
+    if ( my_rank_self == cl_run_argmax ) {
+        cl_run_info_loc[0] = cluster_longest_run_n; cl_run_info_loc[1] = cluster_longest_run_ncol;
+        cl_run_info_loc[2] = (PS::F64)cluster_longest_run_step;
+    }
+    PS::F64 cl_run_info[3];
+    PS::Comm::getSum(cl_run_info, cl_run_info_loc, 3);
+    const char * recalc_name[N_RECALC] = { "Calc Force All", "Construct Local Tree", "Construct Global Tree",
+                                           "LET Communication 1", "Interaction List", "Calculate Force",
+                                           "Exchange Particles",
+                                           "  LET (allgather)", "  LET (exchange n)", "  LET (data P2P/A2A)" };
+    PS::F64 recalc_max[N_RECALC], recalc_avg[N_RECALC];
+    int     recalc_argmax[N_RECALC];
+    for ( PS::S32 k=0; k<N_RECALC; k++ ){
+        PS::Comm::getMaxValue(recalc_val[k], (int)my_rank_self, recalc_max[k], recalc_argmax[k]);
+        recalc_avg[k] = PS::Comm::getSum(recalc_val[k]) / n_proc_self;
+    }
     const char * self_name[7] = { "Calc Hard Force", "Create Cluster ",
                                   "Communication  ", "Calc Soft Force",
                                   "Neighbor Search", "Output         ",
@@ -140,15 +251,22 @@ void Wtime::showTime(char * dir_name,
         self_std[k] = getStdDevOverRanks(self_val[k], self_avg[k], n_proc_self);
     }
 
-    enum ProfId { PROF_SAMPLE = 0, PROF_DECOMP, PROF_EXCH,
-                  PROF_LT, PROF_GT, PROF_CFA, PROF_SMLT, PROF_SMGT,
+    enum ProfId { PROF_SAMPLE = 0, PROF_DECOMP, PROF_EXCH, PROF_EXCH_S, PROF_EXCH_C,
+                  PROF_LT, PROF_LT_ROOT, PROF_LT_SORT, PROF_LT_LINK,
+                  PROF_GT, PROF_CFA, PROF_SMLT, PROF_SMGT,
                   PROF_LET1, PROF_LET2, PROF_LETC1, PROF_LETC2,
-                  PROF_IPG, PROF_ILIST, PROF_CF, N_PROF };
+                  PROF_IPG, PROF_ILIST, PROF_CF,
+                  PROF_LETC1_AG, PROF_LETC1_EN, PROF_LETC1_DATA, N_PROF };
     PS::F64 prof_val[N_PROF] = {
         time_prof_d.select_sample_particle,
         time_prof_d.decompose_domain,
         time_prof_s.exchange_particle,
+        time_prof_s.exchange_particle_search,
+        time_prof_s.exchange_particle_communication,
         time_prof_t.construct_lt,
+        time_prof_t.set_root_cell,
+        time_prof_t.sort_particle_lt,
+        time_prof_t.link_cell_lt,
         time_prof_t.construct_gt,
         time_prof_t.calc_force_all,
         time_prof_t.set_moment_lt,
@@ -160,6 +278,9 @@ void Wtime::showTime(char * dir_name,
         time_prof_t.construct_ipg,
         time_prof_t.construct_interaction_list,
         time_prof_t.calculate_force,
+        time_prof_t.let_comm_allgather_1,
+        time_prof_t.let_comm_exchange_n_1,
+        time_prof_t.let_comm_data_1,
     };
     PS::F64 prof_max[N_PROF], prof_avg[N_PROF], prof_std[N_PROF];
     int     prof_argmax[N_PROF];
@@ -380,6 +501,27 @@ void Wtime::showTime(char * dir_name,
                       << " @rank " << self_argmax[k]
                       << ", avg: " << self_avg[k]
                       << ", std: " << self_std[k] << ")" << std::endl;
+        std::cout << "Own Times (no collective inside; comparable across ranks; the last item is the sync wait between Neighbor Search and the re-calculation, outside the Self Times total): " << std::endl;
+        for ( PS::S32 k=0; k<n_own; k++ )
+            std::cout << "\t" << own_name[k] << ": " << own_val[k]
+                      << " (max: " << own_max[k]
+                      << " @rank " << own_argmax[k]
+                      << ", avg: " << own_avg[k]
+                      << ", std: " << own_std[k] << ")" << std::endl;
+        std::cout << "Hard-part tail: sum over steps of the per-step maximum of Hard Integrate (own): "
+                  << hard_stepmax_sum << std::endl
+                  << "\tLongest cluster per step (sum): " << cluster_longest_sum
+                  << " (max: " << cl_sum_max << " @rank " << cl_sum_argmax << ", avg: " << cl_sum_avg << ")" << std::endl
+                  << "\tLongest single cluster of the run: " << cl_run_max << " s @rank " << cl_run_argmax
+                  << " (particles: " << (PS::S32)cl_run_info[0] << ", collisions: " << (PS::S32)cl_run_info[1]
+                  << ", step: " << (PS::S64)cl_run_info[2] << ")" << std::endl;
+        std::cout << "Re-calculation after collisions (part of the FDPS items below; "
+                  << n_recalc << " steps, " << n_recalc_reuse << " with list reuse): " << std::endl;
+        for ( PS::S32 k=0; k<N_RECALC; k++ )
+            std::cout << "\t" << recalc_name[k] << ": " << recalc_val[k]
+                      << " (max: " << recalc_max[k]
+                      << " @rank " << recalc_argmax[k]
+                      << ", avg: " << recalc_avg[k] << ")" << std::endl;
         // Rank statistics suffix for one FDPS profile entry (arrays above).
         auto profStat = [&](PS::S32 k) {
             std::ostringstream oss;
@@ -396,8 +538,13 @@ void Wtime::showTime(char * dir_name,
                   << "\tDecompose Domain:         " << prof_val[PROF_DECOMP] << profStat(PROF_DECOMP) << std::endl
                   << "Particle System: " << std::endl
                   << "\tExchange Particles:       " << prof_val[PROF_EXCH] << profStat(PROF_EXCH) << std::endl
+                  << "\t  (search):              " << prof_val[PROF_EXCH_S] << profStat(PROF_EXCH_S) << std::endl
+                  << "\t  (communication):       " << prof_val[PROF_EXCH_C] << profStat(PROF_EXCH_C) << std::endl
                   << "Tree For Force: " << std::endl
                   << "\tConstruct Local Tree:     " << prof_val[PROF_LT] << profStat(PROF_LT) << std::endl
+                  << "\t  (set root cell):       " << prof_val[PROF_LT_ROOT] << profStat(PROF_LT_ROOT) << std::endl
+                  << "\t  (morton sort):         " << prof_val[PROF_LT_SORT] << profStat(PROF_LT_SORT) << std::endl
+                  << "\t  (link cell):           " << prof_val[PROF_LT_LINK] << profStat(PROF_LT_LINK) << std::endl
                   << "\tConstruct Global Tree:    " << prof_val[PROF_GT] << profStat(PROF_GT) << std::endl
                   << "\tCalc Force All:           " << prof_val[PROF_CFA] << profStat(PROF_CFA) << std::endl
                   << "\tSet Moment Local Tree:    " << prof_val[PROF_SMLT] << profStat(PROF_SMLT) << std::endl
@@ -405,6 +552,9 @@ void Wtime::showTime(char * dir_name,
                   << "\tConstruct LET 1:          " << prof_val[PROF_LET1] << profStat(PROF_LET1) << std::endl
             //<< "\tConstruct LET 2: " << prof_val[PROF_LET2] << profStat(PROF_LET2) << std::endl
                   << "\tLET Communication 1:      " << prof_val[PROF_LETC1] << profStat(PROF_LETC1) << std::endl
+                  << "\t  (allgather):           " << prof_val[PROF_LETC1_AG] << profStat(PROF_LETC1_AG) << std::endl
+                  << "\t  (exchange n):          " << prof_val[PROF_LETC1_EN] << profStat(PROF_LETC1_EN) << std::endl
+                  << "\t  (data P2P/A2A):        " << prof_val[PROF_LETC1_DATA] << profStat(PROF_LETC1_DATA) << std::endl
             //<< "\tLET Communication 2: " << prof_val[PROF_LETC2] << profStat(PROF_LETC2) << std::endl
                   << "\tConstruct IPG:              " << prof_val[PROF_IPG] << profStat(PROF_IPG) << std::endl
                   << "\tInteraction List:           " << prof_val[PROF_ILIST] << profStat(PROF_ILIST) << std::endl
@@ -449,14 +599,40 @@ void Wtime::showTime(char * dir_name,
                       << " @rank " << self_argmax[k]
                       << ", avg: " << self_avg[k]
                       << ", std: " << self_std[k] << ")" << std::endl;
+        fout_time << "Own Times (no collective inside; comparable across ranks; the last item is the sync wait between Neighbor Search and the re-calculation, outside the Self Times total): " << std::endl;
+        for ( PS::S32 k=0; k<n_own; k++ )
+            fout_time << "\t" << own_name[k] << ": " << own_val[k]
+                      << " (max: " << own_max[k]
+                      << " @rank " << own_argmax[k]
+                      << ", avg: " << own_avg[k]
+                      << ", std: " << own_std[k] << ")" << std::endl;
+        fout_time << "Hard-part tail: sum over steps of the per-step maximum of Hard Integrate (own): "
+                  << hard_stepmax_sum << std::endl
+                  << "\tLongest cluster per step (sum): " << cluster_longest_sum
+                  << " (max: " << cl_sum_max << " @rank " << cl_sum_argmax << ", avg: " << cl_sum_avg << ")" << std::endl
+                  << "\tLongest single cluster of the run: " << cl_run_max << " s @rank " << cl_run_argmax
+                  << " (particles: " << (PS::S32)cl_run_info[0] << ", collisions: " << (PS::S32)cl_run_info[1]
+                  << ", step: " << (PS::S64)cl_run_info[2] << ")" << std::endl;
+        fout_time << "Re-calculation after collisions (part of the FDPS items below; "
+                  << n_recalc << " steps, " << n_recalc_reuse << " with list reuse): " << std::endl;
+        for ( PS::S32 k=0; k<N_RECALC; k++ )
+            fout_time << "\t" << recalc_name[k] << ": " << recalc_val[k]
+                      << " (max: " << recalc_max[k]
+                      << " @rank " << recalc_argmax[k]
+                      << ", avg: " << recalc_avg[k] << ")" << std::endl;
         fout_time << std::endl
                   << "Domain Information: " << std::endl
                   << "\tSelect Sample Particles: " << prof_val[PROF_SAMPLE] << profStat(PROF_SAMPLE) << std::endl
                   << "\tDecompose Domain:         " << prof_val[PROF_DECOMP] << profStat(PROF_DECOMP) << std::endl
                   << "Particle System: " << std::endl
                   << "\tExchange Particles:       " << prof_val[PROF_EXCH] << profStat(PROF_EXCH) << std::endl
+                  << "\t  (search):              " << prof_val[PROF_EXCH_S] << profStat(PROF_EXCH_S) << std::endl
+                  << "\t  (communication):       " << prof_val[PROF_EXCH_C] << profStat(PROF_EXCH_C) << std::endl
                   << "Tree For Force: " << std::endl
                   << "\tConstruct Local Tree:     " << prof_val[PROF_LT] << profStat(PROF_LT) << std::endl
+                  << "\t  (set root cell):       " << prof_val[PROF_LT_ROOT] << profStat(PROF_LT_ROOT) << std::endl
+                  << "\t  (morton sort):         " << prof_val[PROF_LT_SORT] << profStat(PROF_LT_SORT) << std::endl
+                  << "\t  (link cell):           " << prof_val[PROF_LT_LINK] << profStat(PROF_LT_LINK) << std::endl
                   << "\tConstruct Global Tree:    " << prof_val[PROF_GT] << profStat(PROF_GT) << std::endl
                   << "\tCalc Force All:           " << prof_val[PROF_CFA] << profStat(PROF_CFA) << std::endl
                   << "\tSet Moment Local Tree:    " << prof_val[PROF_SMLT] << profStat(PROF_SMLT) << std::endl
@@ -464,6 +640,9 @@ void Wtime::showTime(char * dir_name,
                   << "\tConstruct LET 1:          " << prof_val[PROF_LET1] << profStat(PROF_LET1) << std::endl
                   << "\tConstruct LET 2:          " << prof_val[PROF_LET2] << profStat(PROF_LET2) << std::endl
                   << "\tLET Communication 1:      " << prof_val[PROF_LETC1] << profStat(PROF_LETC1) << std::endl
+                  << "\t  (allgather):           " << prof_val[PROF_LETC1_AG] << profStat(PROF_LETC1_AG) << std::endl
+                  << "\t  (exchange n):          " << prof_val[PROF_LETC1_EN] << profStat(PROF_LETC1_EN) << std::endl
+                  << "\t  (data P2P/A2A):        " << prof_val[PROF_LETC1_DATA] << profStat(PROF_LETC1_DATA) << std::endl
                   << "\tLET Communication 2:      " << prof_val[PROF_LETC2] << profStat(PROF_LETC2) << std::endl
                   << "\tConstruct IPG:              " << prof_val[PROF_IPG] << profStat(PROF_IPG) << std::endl
                   << "\tInteraction List:           " << prof_val[PROF_ILIST] << profStat(PROF_ILIST) << std::endl

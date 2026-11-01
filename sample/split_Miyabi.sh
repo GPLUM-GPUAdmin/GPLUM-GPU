@@ -2,28 +2,27 @@
 #PBS -q regular-g
 #PBS -l select=1
 #PBS -l walltime=00:45:00
-#PBS -W group_list=gw96
+#PBS -W group_list=gx21
 #PBS -j oe
 #PBS -N split_ic
 #
-# Single-node job to create (merge) initial.dat and split it for DISTRIBUTED_IO.
-# No GPU, MPI, or OpenMP is used (split_snapshot is an I/O-bound std::thread tool).
-# See initial_and_restart.md and the opening comments in analysis/split_snapshot.cpp for background.
 
 module purge
 module load gcc
 
 # ================= Configuration (edit only this block) =================
-WORKDIR=/work/gw96/${USER}/ic          # Destination for initial.dat and split files (work area)
-SNAP_GLOB="/work/gw96/${USER}/result/snap000000.dat800_r0*"
-                                       # Merge source: ASCII snapshots from an existing run (all ranks)
-CONFIGS="200:4 200:8 200:24"           # Target configurations (nodes:ppn)
-SRC=${PBS_O_WORKDIR}/../analysis/split_snapshot.cpp   # Tool source path
+NODES=256                                              # Node count shared by all configurations
+BASEDIR=/work/gx21/w96000/weak/${NODES}nodes           # Parent of the per-ppn work directories
+PPNS="4 8 12 18"                                       # Procs/node; output goes to ${BASEDIR}/${ppn}procs
+SNAP_GLOB="${BASEDIR}/4procs/4_1/Results/snap000000.dat*"
+                                                       # Source: ASCII snapshot set of an existing run (ALL ranks)
+OUT_BASE=initial.dat                                   # Base name of the split files
+SRC=${PBS_O_WORKDIR}/../analysis/split_snapshot.cpp    # Tool source path
 # ============================================================
 
 set -e
-mkdir -p ${WORKDIR}
-cd ${WORKDIR}
+mkdir -p ${BASEDIR}
+cd ${BASEDIR}
 
 # --- Build the tool if needed (compute nodes also use Grace, so local compilation works) ---
 if [ ! -x ./split_snapshot ] || [ ${SRC} -nt ./split_snapshot ]; then
@@ -31,23 +30,30 @@ if [ ! -x ./split_snapshot ] || [ ${SRC} -nt ./split_snapshot ]; then
     echo "compiled split_snapshot from ${SRC}"
 fi
 
-# --- STEP 1: Merge initial.dat (skip if it already exists) ---
-# Drop the first line (FileHeader) of each rank file and concatenate particle rows without a header.
-if [ ! -f initial.dat ]; then
-    echo "merging: ${SNAP_GLOB}"
-    for f in ${SNAP_GLOB}; do
-        tail -n +2 "$f"
-    done > initial.dat.tmp
-    mv initial.dat.tmp initial.dat        # Rename only after completion (protect against interruption)
+# --- Input list (a file list avoids the ARG_MAX limit for large rank counts) ---
+LIST=${BASEDIR}/snap_list.txt
+ls -1 ${SNAP_GLOB} | sort > ${LIST}
+nfile=$(wc -l < ${LIST})
+echo "source files: ${nfile}  (${SNAP_GLOB})"
+if [ ${nfile} -eq 0 ]; then
+    echo "ERROR: no source snapshot files found"; exit 1
 fi
-ls -lh initial.dat
 
-# --- STEP 2: Split for each configuration ---
-for cfg in ${CONFIGS}; do
-    nodes=${cfg%%:*}
-    ppn=${cfg##*:}
-    echo "=== splitting for ${nodes} nodes x ${ppn} procs/node ==="
-    ./split_snapshot initial.dat --nodes ${nodes} --ppn ${ppn}
+# --- Split for each ppn (skip a configuration whose output already exists) ---
+for ppn in ${PPNS}; do
+    outdir=${BASEDIR}/${ppn}procs
+    nproc=$(( NODES * ppn ))
+    last=$(printf "%s%d_r%04d" ${OUT_BASE} ${nproc} $(( nproc - 1 )))
+    if [ -f ${outdir}/${last} ]; then
+        echo "=== ${NODES} nodes x ${ppn} procs/node: ${outdir}/${last} exists, skipping ==="
+        continue
+    fi
+    mkdir -p ${outdir}
+    echo "=== splitting for ${NODES} nodes x ${ppn} procs/node -> ${outdir} (nproc=${nproc}) ==="
+    ./split_snapshot --list ${LIST} --snap-in \
+                     --nodes ${NODES} --ppn ${ppn} \
+                     --out-base ${OUT_BASE} -o ${outdir}
+    echo "parameter.dat init_file for this configuration: ${outdir}/${OUT_BASE}"
 done
 
-echo "done. base path for parameter.dat: ${WORKDIR}/initial.dat"
+echo "done. check that the summary line 'N (particles)' is identical for every configuration."

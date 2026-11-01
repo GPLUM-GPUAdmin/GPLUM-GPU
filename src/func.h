@@ -210,7 +210,9 @@ void setPosPolar(Tpsys & pp)
 template <class Tpsys>
 void MergeParticle(Tpsys & pp,
                    PS::S32 n_col,
-                   PS::F64 & edisp)
+                   PS::F64 & edisp,
+                   const bool remove_now,
+                   std::vector<PS::S32> & dead_list)
 {
     const PS::S32 n_loc = pp.getNumberOfParticleLocal();
     PS::S32 n_remove = 0;
@@ -254,13 +256,30 @@ void MergeParticle(Tpsys & pp,
             pp[i].isMerged = false;   
         }
     }
-    PS::Comm::barrier();
     edisp += PS::Comm::getSum(edisp_loc);
     
-    if ( n_remove ){
-        pp.removeParticle(remove, n_remove);
+    if ( remove_now ) {
+        if ( n_remove ){
+            pp.removeParticle(remove, n_remove);
+        }
+    } else {
+        dead_list.clear();
+        for ( PS::S32 i=0; i<n_loc; i++ ) {
+            if ( pp[i].isDead ) {
+                pp[i].mass = 0.;
+                dead_list.push_back(i);
+            }
+        }
     }
     delete [] remove;
+}
+
+template <class Tpsys>
+void removeDeadParticles(Tpsys & pp,
+                         const std::vector<PS::S32> & dead_list)
+{
+    const PS::S32 n = dead_list.size();
+    if ( n ) pp.removeParticle(dead_list.data(), n);
 }
 
 template <class Tpsys>

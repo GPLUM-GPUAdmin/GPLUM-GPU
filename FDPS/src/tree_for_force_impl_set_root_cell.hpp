@@ -52,7 +52,7 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
     }
     // exit(1);
 #endif
-    time_profile_.set_root_cell += GetWtime() - time_offset;
+    // (timed by the caller makeLocalTreeOnly; an inner timer here double-counted it)
 #if defined(PS_DEBUG_PRINT_setRootCell)
     PARTICLE_SIMULATOR_PRINT_MSG("**** Root cell infomation", 0);
     if (comm_info_.getRank() == 0) {
@@ -85,7 +85,7 @@ void TreeForForce<TSM, Tforce, Tepi, Tepj, Tmomloc, Tmomglb, Tspj, CALC_DISTANCE
     } else {
         pos_unit_cell_ = p_domain_info_->getPosRootDomain();
     }
-    time_profile_.set_root_cell += GetWtime() - time_offset;
+    // (timed by the caller makeLocalTreeOnly; an inner timer here double-counted it)
 #if defined(PS_DEBUG_PRINT_setRootCell)
     if (comm_info_.getRank() == 0) {
         std::cout << "pos_unit_cell_ = " << pos_unit_cell_ << std::endl;

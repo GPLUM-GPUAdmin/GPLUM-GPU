@@ -24,6 +24,12 @@ struct TimeProfile {
     F64 construct_exchange_let;
     F64 construct_let_1;
     F64 let_communication_1;
+    // breakdown of let_communication_1 (GPLUM-GPU: the collective, the count
+    // exchange and the particle data exchange are separated so that waiting
+    // for the slowest rank and the data transfer itself can be told apart)
+    F64 let_comm_allgather_1;
+    F64 let_comm_exchange_n_1;
+    F64 let_comm_data_1;
     F64 construct_let_2;
     F64 let_communication_2;
     F64 construct_gt;
@@ -97,6 +103,9 @@ struct TimeProfile {
         fout << "  LET construction exchange: " << construct_exchange_let << std::endl;
         fout << "    construct LET 1: " << construct_let_1 << std::endl;
         fout << "    LET communication 1: " << let_communication_1 << std::endl;
+        fout << "      LET comm allgather 1: " << let_comm_allgather_1 << std::endl;
+        fout << "      LET comm exchange n 1: " << let_comm_exchange_n_1 << std::endl;
+        fout << "      LET comm data 1: " << let_comm_data_1 << std::endl;
         fout << "    construct LET 2: " << construct_let_2 << std::endl;
         fout << "    LET communication 2: " << let_communication_2 << std::endl;
         fout << "  GT construction: " << construct_gt << std::endl;
@@ -140,6 +149,9 @@ struct TimeProfile {
         construct_exchange_let = 0.0;
         construct_let_1 = 0.0;
         let_communication_1 = 0.0;
+        let_comm_allgather_1 = 0.0;
+        let_comm_exchange_n_1 = 0.0;
+        let_comm_data_1 = 0.0;
         construct_let_2 = 0.0;
         let_communication_2 = 0.0;
         construct_gt = 0.0;
@@ -207,6 +219,9 @@ struct TimeProfile {
         ret.construct_exchange_let = this->construct_exchange_let + rhs.construct_exchange_let;
         ret.construct_let_1 = this->construct_let_1 + rhs.construct_let_1;
         ret.let_communication_1 = this->let_communication_1 + rhs.let_communication_1;
+        ret.let_comm_allgather_1 = this->let_comm_allgather_1 + rhs.let_comm_allgather_1;
+        ret.let_comm_exchange_n_1 = this->let_comm_exchange_n_1 + rhs.let_comm_exchange_n_1;
+        ret.let_comm_data_1 = this->let_comm_data_1 + rhs.let_comm_data_1;
         ret.construct_let_2 = this->construct_let_2 + rhs.construct_let_2;
         ret.let_communication_2 = this->let_communication_2 + rhs.let_communication_2;
         ret.construct_gt = this->construct_gt + rhs.construct_gt;
@@ -278,6 +293,9 @@ struct TimeProfile {
         ret.construct_exchange_let = this->construct_exchange_let / n;
         ret.construct_let_1 = this->construct_let_1 / n;
         ret.let_communication_1 = this->let_communication_1 / n;
+        ret.let_comm_allgather_1 = this->let_comm_allgather_1 / n;
+        ret.let_comm_exchange_n_1 = this->let_comm_exchange_n_1 / n;
+        ret.let_comm_data_1 = this->let_comm_data_1 / n;
         ret.construct_let_2 = this->construct_let_2 / n;
         ret.let_communication_2 = this->let_communication_2 / n;
         ret.construct_gt = this->construct_gt / n;
@@ -316,6 +334,9 @@ struct TimeProfile {
         ret.construct_exchange_let = this->construct_exchange_let * n;
         ret.construct_let_1 = this->construct_let_1 * n;
         ret.let_communication_1 = this->let_communication_1 * n;
+        ret.let_comm_allgather_1 = this->let_comm_allgather_1 * n;
+        ret.let_comm_exchange_n_1 = this->let_comm_exchange_n_1 * n;
+        ret.let_comm_data_1 = this->let_comm_data_1 * n;
         ret.construct_let_2 = this->construct_let_2 * n;
         ret.let_communication_2 = this->let_communication_2 * n;
         ret.construct_gt = this->construct_gt * n;

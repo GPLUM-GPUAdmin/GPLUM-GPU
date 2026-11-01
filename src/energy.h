@@ -54,7 +54,7 @@ public:
         {
             PS::F64 loc[4] = { ekin_loc, ephi_sun_loc, ephi_loc, ephi_d_loc };
             PS::F64 glb[4] = {};
-            for (int k = 0; k < 4; k++) glb[k] = PS::Comm::getSum(loc[k]);
+            PS::Comm::getSum(glb, loc, 4);   // one reduction instead of four
             ekin     += glb[0];
             ephi_sun += glb[1];
             ephi     += glb[2];

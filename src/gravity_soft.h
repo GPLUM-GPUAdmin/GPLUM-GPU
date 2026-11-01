@@ -109,6 +109,12 @@ void correctForceBetween2Particles(Tpsys &   pp,
         phii += massj * r_out_inv;
         return;
     }
+    // A collision partner kept in the system with mass 0 (removal deferred
+    // for the list reuse) is not a neighbor: it must enter neither the
+    // neighbor lists nor the 1/mass sum of the time-step reference acc0
+    // (an infinite sum made acc0 = 0 for every particle around a collision
+    // site, whose next hard step then crawled at a tiny time step).
+    if ( massj <= 0. ) return;
 
     //PS::F64vec posj = epj.pos;
     PS::F64vec dr  = epj.pos - pp[i].pos;
@@ -193,6 +199,8 @@ void correctForceBetween2ParticlesInitial(Tpsys &   pp,
         phii += massj * r_out_inv;
         return;
     }
+
+    if ( massj <= 0. ) return;
             
     PS::F64vec dr  = epj.pos - pp[i].pos;
     PS::F64    dr2 = dr * dr;              
@@ -285,6 +293,11 @@ void correctForceLong(Tpsys & pp,
         PS::S32    neighbor = pp[i].neighbor.number;
         pp[i].neighbor.number = 0.;
         pp[i].id_cluster = pp[i].id;
+        // A dead collision partner (mass 0, removal deferred for the list
+        // reuse) is not part of the neighbor graph at all: neither as a
+        // neighbor of others nor as an i-particle whose pairs would pull its
+        // surroundings into one cluster.
+        if ( pp[i].isDead && pp[i].mass <= 0. ) continue;   // (a partner that died in THIS step still has its mass here and is treated normally)
 
         if ( neighbor == 0 ) {
 #ifdef USE_INDIVIDUAL_CUTOFF
@@ -308,16 +321,7 @@ void correctForceLong(Tpsys & pp,
             
             
 #ifdef ENABLE_GPU_CUDA
-            // GPU K-list fast path, used only for particles whose neighbors
-            // are ALL local (inDomain, i.e. rank_sum==0) and number <= K.
-            // Cross-rank neighbors are left to the symmetric double tree
-            // search: the float candidate test can disagree between the two
-            // ranks of a cross-rank pair (each computes rij from its own
-            // float LET copy), registering the pair on one side only and
-            // breaking the count symmetry the cross-rank cluster exchange
-            // (ExPair / exchangeExData) relies on.  Restricting the fast
-            // path to inDomain particles makes every ex_data entry come from
-            // the tree path, which is symmetric.
+
             if ( neighbor > NGB_LIST_MAX || ! pp[i].neighbor.inDomain() ) {
                 EPJ_t* next = NULL;
                 neighbor = tree_grav.getNeighborListOneParticle(pp[i], next);
@@ -406,13 +410,8 @@ void correctForceLong(Tpsys & pp,
         pp[i].acc0  = ( acc0i > 0. ) ? pp[i].neighbor.number/acc0i : 0.;
     }
 
-    // Build pair_list / ex_list / ex_data from the per-thread staging
-    // buffers filled by addNeighbor (serial; replaces the old in-loop
-    // omp criticals).
     NList.mergeStagedNeighbors();
 
-    // Serial filter (O(N)) — was previously done inside the parallel loop
-    // with #pragma omp critical, which serialized the 18-thread parallelism.
     NList.with_neighbor_list.reserve(n_with_ngb);
     for (PS::S32 i=0; i<n_loc; i++){
         if ( pp[i].neighbor.number ){
@@ -440,8 +439,6 @@ void correctForceLongInitial(Tpsys & pp,
     //NList.exchangeNeighborInfo(pp);
 
 #ifdef ENABLE_GPU_CUDA
-    // epj entity array the GPU worked on (LET/remote particles included).
-    // neighbor.ngb_adr indexes into it; valid until the next tree build.
     PS::S32 n_epj_tot = 0;
     const EPJ_t * epj_base = GetEpjSortedBase(n_epj_tot);
 #endif
@@ -472,6 +469,8 @@ void correctForceLongInitial(Tpsys & pp,
         PS::S32    neighbor = pp[i].neighbor.number;
         pp[i].neighbor.number = 0.;
         pp[i].id_cluster = pp[i].id;
+
+        if ( pp[i].isDead && pp[i].mass <= 0. ) continue;   // (a partner that died in THIS step still has its mass here and is treated normally)
         
 
         if ( neighbor == 0 ) {      

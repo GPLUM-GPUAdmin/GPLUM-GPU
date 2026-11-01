@@ -1,6 +1,8 @@
 #pragma once
 
 #define RANK_LIST_SIZE 512
+#include <unordered_map>
+#include <unordered_set>
 
 #ifdef USE_SIMPLEMAP
 #include "simplemap.hpp"
@@ -143,6 +145,43 @@ public:
         return size+6;
     }
 
+    PS::S32 outputCompact(std::vector<PS::S32> & outp) const {
+        outp.push_back(rank_in);
+        outp.push_back(id_local_in);
+        outp.push_back(rank_out);
+        outp.push_back(id_local_out);
+        outp.push_back((PS::S32)(id_cluster % S32_MAX));
+        outp.push_back((PS::S32)(id_cluster / S32_MAX));
+        assert( id_cluster > -1 );
+        const PS::S32 pos = outp.size();
+        outp.push_back(0);
+        PS::S32 nw = 0;
+        for ( PS::S32 i=0; i<size; i++ ) {
+            if ( rank_list[i] ) { outp.push_back(i); outp.push_back(rank_list[i]); nw++; }
+        }
+        outp[pos] = nw;
+        return 7 + 2*nw;
+    }
+    PS::S32 inputCompact(const std::vector<PS::S32> & inp,
+                         const PS::S32 ofs){
+        assert( ofs+7 <= (PS::S32)inp.size() );
+        rank_in      = inp[ofs+2];
+        id_local_in  = inp[ofs+3];
+        rank_out     = inp[ofs+0];
+        id_local_out = inp[ofs+1];
+        id_cluster   = (PS::S64)inp[ofs+4] + (PS::S64)inp[ofs+5] * S32_MAX;
+        assert( inp[ofs+4] > -1 && inp[ofs+5] > -1);
+        const PS::S32 nw = inp[ofs+6];
+        assert( ofs+7+2*nw <= (PS::S32)inp.size() );
+        for ( PS::S32 i=0; i<size; i++ ) rank_list[i] = 0;
+        for ( PS::S32 k=0; k<nw; k++ ) {
+            const PS::S32 w = inp[ofs+7+2*k];
+            assert( w >= 0 && w < size );
+            rank_list[w] = inp[ofs+8+2*k];
+        }
+        return 7 + 2*nw;
+    }
+
     bool checkFlag(const PS::S32 i) const {
         PS::S32 n  = i / n_bit;
         PS::S32 ii = i % n_bit;
@@ -168,7 +207,11 @@ public:
     }
     PS::S32 getMinFlag() const {
         const PS::S32 n_proc = PS::Comm::getNumberOfProc();
-        for (PS::S32 i=0; i<n_proc; i++) if ( checkFlag(i) ) return i;
+        for ( PS::S32 n=0; n<size; n++ ) {
+            if ( rank_list[n] == 0 ) continue;
+            for ( PS::S32 ii=0; ii<n_bit; ii++ )
+                if ( rank_list[n] & (1<<ii) ) return n*n_bit + ii;
+        }
         return n_proc;
     }
 
@@ -275,13 +318,12 @@ public:
 
     std::vector<std::vector<PS::S32> > ex_data_send;
     std::vector<std::vector<PS::S32> > ex_data_recv;
+    // ex_index[ii] : (i_id_loc, j_id_loc) -> index in ex_data[connected_list[ii]]
+    // Built once per step in resizeExDataBuffer(); lets exchangeExData locate
+    // the local ExPair of a received record in O(1) instead of a linear scan.
+    std::vector<std::unordered_map<PS::U64, PS::S32> > ex_index;
+    PS::F64 wtime_wait;   // time spent waiting for MPI in exchangeExData (per step, reset by resizeExDataBuffer)
 
-    // Per-thread staging for addNeighbor.  The direct push_back into
-    // pair_list / ex_list / ex_data used to sit behind two UNNAMED
-    // omp criticals (one shared global lock), serializing every detected
-    // neighbor pair across all threads.  Each thread now stages into its
-    // own buffer; mergeStagedNeighbors() (serial, after the parallel loop
-    // in correctForceLong) builds the real lists in the original format.
     struct StagedExPair {
         PS::S32 i;            // local index of the i-particle
         PS::S32 j_rank;       // neighbor's rank
@@ -674,9 +716,6 @@ public:
 
         pp[i].id_cluster = std::min(pp[i].id_cluster, j_id);
 
-        // Lock-free: stage into this thread's buffer; the real pair_list /
-        // ex_list / ex_adr_list / ex_data are built serially afterwards by
-        // mergeStagedNeighbors() in the exact original format.
         const PS::S32 ith = PS::Comm::getThreadNum();
         if ( j_rank != pp[i].myrank ) {
             ex_stage[ith].push_back(
@@ -796,13 +835,22 @@ public:
 
     void resizeExDataBuffer() {
         PS::S32 n_send = connected_list.size();
-        
-        //ex_data_send.resize(n_send);
-        //ex_data_recv.resize(n_send);
-        for ( PS::S32 i=0; i<n_send; i++ ) {
-            PS::S32 n_size = ex_data[connected_list.at(i)].size() * ExPair::getSize();
-            ex_data_send.at(i).resize(n_size);
-            ex_data_recv.at(i).resize(n_size);
+        wtime_wait = 0.;
+        ex_index.resize(n_send);
+#pragma omp parallel for schedule(dynamic)
+        for ( PS::S32 ii=0; ii<n_send; ii++ ) {
+            const PS::S32 i = connected_list.at(ii);
+            const PS::S32 n_data = ex_data[i].size();
+            ex_data_send.at(ii).clear();
+            ex_data_send.at(ii).reserve(n_data * 9);
+            ex_data_recv.at(ii).clear();
+            ex_index[ii].clear();
+            ex_index[ii].reserve(2*n_data);
+            for ( PS::S32 j=0; j<n_data; j++ ) {
+                const ExPair & ep = ex_data[i][j];
+                const PS::U64 key = ((PS::U64)(PS::U32)ep.getIdLocal() << 32) | (PS::U64)(PS::U32)ep.getIdJLocal();
+                ex_index[ii][key] = j;
+            }
         }
     }
 
@@ -843,40 +891,49 @@ public:
         const PS::S32 n_wngb = with_neighbor_list.size();
         const PS::S32 n_pair = pair_list.size();
         
-        bool check = true;
-        while( check ){
-            check = false;
-            
-#pragma omp parallel for reduction (||:check)
-            for(PS::S32 ii=0; ii<n_pair; ii++){
-                PS::S32 i  = pair_list.at(ii).first;
-                PS::S32 j  = pair_list.at(ii).second;
-
-                if ( pp[i].id_cluster != pp[j].id_cluster ) {
-#pragma omp critical
-                    {
-                        pp[i].id_cluster = pp[j].id_cluster = std::min(pp[i].id_cluster, pp[j].id_cluster);
-                    }
-                    check = check || true;
-                }
-            }
+        const PS::S32 n_loc = pp.getNumberOfParticleLocal();
+        uf_parent.resize(n_loc);
+#pragma omp parallel for
+        for ( PS::S32 i=0; i<n_loc; i++ ) uf_parent[i] = i;
+        auto find = [&](PS::S32 x) {
+            while ( uf_parent[x] != x ) { uf_parent[x] = uf_parent[uf_parent[x]]; x = uf_parent[x]; }
+            return x;
+        };
+        for ( PS::S32 ii=0; ii<n_pair; ii++ ) {
+            PS::S32 a = find(pair_list[ii].first);
+            PS::S32 b = find(pair_list[ii].second);
+            if ( a != b ) { if ( a < b ) uf_parent[b] = a; else uf_parent[a] = b; }
+        }
+        uf_min.assign(n_loc, -1);
+        for ( PS::S32 ii=0; ii<n_wngb; ii++ ) {
+            const PS::S32 i = with_neighbor_list[ii];
+            const PS::S32 r = find(i);
+            const PS::S64 c = pp[i].id_cluster;
+            if ( uf_min[r] < 0 || c < uf_min[r] ) uf_min[r] = c;
+        }
+#pragma omp parallel for
+        for ( PS::S32 ii=0; ii<n_wngb; ii++ ) {
+            const PS::S32 i = with_neighbor_list[ii];
+            PS::S32 r = i;
+            while ( uf_parent[r] != r ) r = uf_parent[r];   // read-only find (no path compression inside omp)
+            pp[i].id_cluster = uf_min[r];
         }
 
         if( ex_list.size() != 0 ){
-            PS::S32 n_out = ex_list.size();
+            const PS::S32 n_out = ex_list.size();
+            std::unordered_set<PS::S64> out_cluster;
+            out_cluster.reserve(2*n_out);
+            for ( PS::S32 j=0; j<n_out; j++ ) out_cluster.insert(pp[ex_list[j].first].id_cluster);
 #pragma omp parallel for
             for(PS::S32 ii=0; ii<n_wngb; ii++){
                 PS::S32 i = with_neighbor_list.at(ii);
-                for(PS::S32 j=0; j<n_out; j++){
-                    //PS::S32 i_out = id_map.at(ex_list.at(j).first);
-                    PS::S32 i_out = ex_list[j].first;
-                    PS::S32 id_cluster_out = pp[i_out].id_cluster;
-                    if( pp[i].id_cluster == id_cluster_out ) pp[i].inDomain = false;
-                }
+                if ( out_cluster.count(pp[i].id_cluster) ) pp[i].inDomain = false;
             }
         }
         
     }
+    std::vector<PS::S32> uf_parent;   // scratch for createNeighborCluster
+    std::vector<PS::S64> uf_min;
 #else
     template <class Tpsys>
     void createNeighborCluster(Tpsys & pp){
@@ -949,20 +1006,23 @@ public:
             getExData(ex_adr).setIdCluster(pp[ii].id_cluster);
         }
         
-        for ( PS::S32 j=0; j<n_out; j++ ){
-            //std::pair<PS::S32,PS::S32> pair = ex_list.at(j);
-            std::pair<PS::S32,PS::S32> ex_adr = ex_adr_list.at(j);
-
-            //assert( getExData(ex_adr).getId() == pair.first );
-            //getExData(ex_adr).setIdCluster(pp[id_map.at(pair.first)].id_cluster);
-
-            for ( PS::S32 k=0; k<n_out; k++ ){
-                if ( k == j ) continue;
-                //std::pair<PS::S32,PS::S32> pair2 = ex_list.at(k);
-                std::pair<PS::S32,PS::S32> ex_adr2 = ex_adr_list.at(k);
-                if ( getExData(ex_adr2).getIdCluster() == getExData(ex_adr).getIdCluster() ) {
-                    getExData(ex_adr).exchange(getExData(ex_adr2));
-                }
+        std::unordered_map<PS::S64, std::vector<PS::S32> > group;
+        group.reserve(2*n_out);
+        for ( PS::S32 j=0; j<n_out; j++ )
+            group[getExData(ex_adr_list[j]).getIdCluster()].push_back(j);
+        std::vector<const std::vector<PS::S32>*> groups;
+        groups.reserve(group.size());
+        for ( auto & g : group ) if ( g.second.size() > 1 ) groups.push_back(&g.second);
+        const PS::S32 n_group = groups.size();
+#pragma omp parallel for schedule(dynamic)
+        for ( PS::S32 ig=0; ig<n_group; ig++ ) {
+            const std::vector<PS::S32> & g = *groups[ig];
+            ExPair acc = getExData(ex_adr_list[g[0]]);
+            for ( size_t k=1; k<g.size(); k++ ) acc |= getExData(ex_adr_list[g[k]]);
+            for ( size_t k=0; k<g.size(); k++ ) {
+                ExPair & ep = getExData(ex_adr_list[g[k]]);
+                ep.setIdCluster(acc.getIdCluster());
+                ep |= acc;
             }
         }
     }
@@ -970,91 +1030,90 @@ public:
     template <class Tpsys>
     bool exchangeExData(Tpsys & pp,
                         PS::S32 TAG){
-        //PS::S32** & ex_data_send,
-        //PS::S32** & ex_data_recv){
-        //const PS::S32 n_proc = PS::Comm::getNumberOfProc();
         const PS::S32 n_send = connected_list.size();
-        //ex_data_send.resize(n_send);
-        //ex_data_recv.resize(n_send);
-        
-        /*for ( PS::S32 ii=0; ii<n_send; ii++ ) {
-            PS::S32 i = connected_list.at(ii);
-            PS::S32 n_size = ex_data[i].size() * ExPair::getSize();
-            
-            ex_data_send[ii].resize(n_size);
-            ex_data_recv[ii].resize(n_size);
-            }*/
-#pragma omp parallel for
+
+        // pack (compact format, length depends on the ranks in each cluster, not on n_proc)
+#pragma omp parallel for schedule(dynamic)
         for ( PS::S32 ii=0; ii<n_send; ii++ ) {
             PS::S32 i = connected_list.at(ii);
             PS::S32 n_data = ex_data[i].size();
-            
-            PS::S32 jj = 0;
-            for ( PS::S32 j=0; j<n_data; j++ ) {
-                jj += ex_data[i][j].output(ex_data_send[ii], jj);
-            }
+            ex_data_send[ii].clear();
+            for ( PS::S32 j=0; j<n_data; j++ ) ex_data[i][j].outputCompact(ex_data_send[ii]);
         }
 
 #ifdef PARTICLE_SIMULATOR_MPI_PARALLEL
-        MPI_Request req0[n_send],  req1[n_send];
-        MPI_Status  stat0[n_send], stat1[n_send];
+        std::vector<MPI_Request> req0(n_send);
+        std::vector<MPI_Status>  stat0(n_send);
         for ( PS::S32 ii=0; ii<n_send; ii++ ) {
             PS::S32 i = connected_list.at(ii);
-            PS::S32 n_size = ex_data[i].size() * ExPair::getSize();
-            
-            MPI_Isend(&ex_data_send[ii][0], n_size, PS::GetDataType(ex_data_send[ii][0]), i, TAG, MPI_COMM_WORLD, &req0[ii]);
-            MPI_Irecv(&ex_data_recv[ii][0], n_size, PS::GetDataType(ex_data_recv[ii][0]), i, TAG, MPI_COMM_WORLD, &req1[ii]);
+            MPI_Isend(ex_data_send[ii].data(), (int)ex_data_send[ii].size(), MPI_INT, i, TAG, MPI_COMM_WORLD, &req0[ii]);
         }
-        MPI_Waitall(n_send, req1, stat1);
-        MPI_Waitall(n_send, req0, stat0);
+        const PS::F64 t_wait0 = PS::GetWtime();
+        // The receiver does not know the message length in advance: poll all
+        // senders and take the messages in arrival order (a blocking probe in
+        // list order would make every message wait behind the slowest sender).
+        std::vector<char> received(n_send, 0);
+        PS::S32 n_received = 0;
+        while ( n_received < n_send ) {
+            for ( PS::S32 ii=0; ii<n_send; ii++ ) {
+                if ( received[ii] ) continue;
+                PS::S32 i = connected_list.at(ii);
+                MPI_Status st;
+                int flag = 0;
+                MPI_Iprobe(i, TAG, MPI_COMM_WORLD, &flag, &st);
+                if ( !flag ) continue;
+                int count = 0;
+                MPI_Get_count(&st, MPI_INT, &count);
+                ex_data_recv[ii].resize(count);
+                MPI_Recv(ex_data_recv[ii].data(), count, MPI_INT, i, TAG, MPI_COMM_WORLD, &st);
+                received[ii] = 1;
+                n_received ++;
+            }
+        }
+        MPI_Waitall(n_send, req0.data(), stat0.data());
+        wtime_wait += PS::GetWtime() - t_wait0;
 #else
         assert ( n_send == 0 );
 #endif
-        
 
         bool check = false;
         
-#pragma omp parallel for reduction (||:check)
+#pragma omp parallel for reduction (||:check) schedule(dynamic)
         for ( PS::S32 ii=0; ii<n_send; ii++ ) {
             PS::S32 i = connected_list.at(ii);
             PS::S32 n_data = ex_data[i].size();
+            const std::unordered_map<PS::U64, PS::S32> & index = ex_index[ii];
 
             PS::S32 jj = 0;
             for ( PS::S32 j=0; j<n_data; j++ ) {
                 ExPair recv_pair;
-                jj += recv_pair.input(ex_data_recv[ii], jj);
+                jj += recv_pair.inputCompact(ex_data_recv[ii], jj);
 
-                PS::S32 i_id_loc = recv_pair.getIdLocal();
-                PS::S32 j_rank   = recv_pair.getJRank();
-                PS::S32 j_id_loc = recv_pair.getIdJLocal();
-                ExPair & send_pair = getExData(i_id_loc, j_rank, j_id_loc);
+                // the sender's (in, out) is our (out, in)
+                const PS::U64 key = ((PS::U64)(PS::U32)recv_pair.getIdLocal() << 32) | (PS::U64)(PS::U32)recv_pair.getIdJLocal();
+                auto it = index.find(key);
+                if ( it == index.end() ) {
+                    const PS::S32 b = recv_pair.getIdLocal();
+                    // Diagnostic before the abort: a pair registered on the other rank but not here
+                    // (the neighbor relation must be symmetric across ranks).
+                    fprintf(stderr, "[ExPair mismatch] rank=%d from=%d: record (my i=%d, their j=%d) not registered here; my particle: id=%lld dead=%d mass=%.3e ngb=%d\n",
+                            PS::Comm::getRank(), i, b, recv_pair.getIdJLocal(), (long long)pp[b].id, (int)pp[b].isDead, pp[b].mass,
+                            pp[b].neighbor.number);
+                }
+                assert( it != index.end() );
+                ExPair & send_pair = ex_data[i][it->second];
                 assert( send_pair.getRank() == recv_pair.getRank() );
                 assert( send_pair.getIdLocal() == recv_pair.getIdLocal() );
                 bool check_1 = send_pair.exchange(recv_pair);
-
-                //std::pair<PS::S32,PS::S32> adr = ex_data_map.at(recv_pair.getPair());
-                //assert ( adr.first == i );
-                //assert ( recv_pair.getPair() == getExData(adr).getPair() );
-                //bool check_1 = getExData(adr).exchange(recv_pair);
                 check = check || check_1;
-                //getExData(adr).show();
 #pragma omp critical
                 {
-                    //PS::S32 i_loc = id_map.at(getExData(adr).getId());
                     PS::S32 i_loc = send_pair.getIdLocal();
                     pp[i_loc].id_cluster = std::min(pp[i_loc].id_cluster, send_pair.getIdCluster());
                 }
             }
-            
-            //delete [] ex_data_send[ii];
-            //delete [] ex_data_recv[ii];
+            assert( jj == (PS::S32)ex_data_recv[ii].size() );
         }
-        //delete [] ex_data_send;
-        //delete [] ex_data_recv;
-
-        //PS::Comm::barrier();
-        //bool check_glb = PS::Comm::synchronizeConditionalBranchOR(check);
-        
         return check;
     }
 
@@ -1063,33 +1122,27 @@ public:
         const PS::S32 myrank = PS::Comm::getRank();
         const PS::S32 n_proc = PS::Comm::getNumberOfProc();
         const PS::S32 n_ptcl = ex_list.size();
-        std::vector<PS::S64> ex_cluster;
-        std::vector<std::pair<PS::S32,PS::S32> > ex_cluster_adr;
-        ex_cluster.clear();
-        ex_cluster_adr.clear();
+        std::unordered_map<PS::S64, std::pair<PS::S32,PS::S32> > ex_cluster;   // cluster id -> first pair
+        ex_cluster.reserve(2*n_ptcl);
         
         for ( PS::S32 ii=0; ii<n_ptcl; ii++ ) {
-            //std::pair<PS::S32,PS::S32> pair = ex_list.at(ii);
             std::pair<PS::S32,PS::S32> adr =  ex_adr_list.at(ii);
             PS::S64 id_cluster = getExData(adr).id_cluster;
 
-            PS::S32 n_l = ex_cluster.size();
-            std::pair<PS::S32,PS::S32> adr2 = std::make_pair(-1,-1);
-            for (PS::S32 j=0; j<n_l; j++){
-                if ( id_cluster == ex_cluster.at(j) ){
-                    adr2 = ex_cluster_adr.at(j); 
-                    assert( getExData(adr).equalFlag(getExData(adr2)) );
-                }
-            }
-            
-            if ( adr2 == std::make_pair(-1,-1) ){
-                ex_cluster.push_back(id_cluster);
-                ex_cluster_adr.push_back(adr);
+            auto it = ex_cluster.find(id_cluster);
+            if ( it != ex_cluster.end() ) {
+                assert( getExData(adr).equalFlag(getExData(it->second)) );
+            } else {
+                ex_cluster[id_cluster] = adr;
                 
                 PS::S32 min_rank = getExData(adr).getMinFlag();              
                 if ( min_rank == myrank ) {
-                    for ( PS::S32 j=0; j<n_proc; j++ ) {
-                        if ( getExData(adr).checkFlag(j) ) {
+                    const ExPair & ep = getExData(adr);
+                    for ( PS::S32 n=0; n<ExPair::size; n++ ) {       // word-wise scan: O(ranks in cluster)
+                        if ( ep.rank_list[n] == 0 ) continue;
+                        for ( PS::S32 b=0; b<ExPair::n_bit; b++ ) {
+                            if ( !(ep.rank_list[n] & (1<<b)) ) continue;
+                            const PS::S32 j = n*ExPair::n_bit + b;
                             if ( j == myrank ) continue;
                             recv_list[j].push_back(id_cluster);
                             assert ( j > myrank );
@@ -1205,29 +1258,28 @@ class ExParticleSystem {
         for ( PS::S32 ii=0; ii<n_send; ii++ ) n_ex_ptcl_send[ii] = 0;
 
         if ( n_send ) {
+            // cluster id -> destination slot (was a linear scan of every send list per particle)
+            std::unordered_map<PS::S64, PS::S32> dest;
+            for ( PS::S32 jj=0; jj<n_send; jj++ ){
+                PS::S32 j = NList.send_rank_list[jj];
+                for ( PS::S64 c : NList.send_list[j] ) dest[c] = jj;
+            }
 #pragma omp parallel for
             for ( PS::S32 i=0; i<n_loc; i++) {
-                if ( !pp[i].inDomain ) {
-                    for ( PS::S32 jj=0; jj<n_send; jj++ ){
-                        PS::S32 j = NList.send_rank_list[jj];
-                        PS::S32 n_data = NList.send_list[j].size();
-                        for ( PS::S32 k=0; k<n_data; k++ ) {
-                            if ( NList.send_list[j][k] == pp[i].id_cluster ) {
+                if ( !pp[i].inDomain && !pp[i].isDead ) {    // dead (deferred removal) particles are never sent
+                    auto it = dest.find(pp[i].id_cluster);
+                    if ( it != dest.end() ) {
+                        const PS::S32 jj = it->second;
 #pragma omp critical       
-                                {
-                                    n_ex_ptcl_send[jj] ++;
-                                    //n_ex_nei_send[jj] += pp[i].neighbor.number;
-                                    //assert ( pp[i].neighbor.number == (PS::S32)(NList.n_list[i].size()) );
-                                    ex_ptcl_send_list[jj].push_back(i);
-                                }
-                            }
+                        {
+                            n_ex_ptcl_send[jj] ++;
+                            ex_ptcl_send_list[jj].push_back(i);
                         }
                     }
                 }
             }
         }
-#pragma omp parallel for
-        for ( PS::S32 ii=0; ii<n_send; ii++ ) assert( ex_ptcl_send_list[ii].size() );
+        // (a send list may be empty when its only member is a dead particle)
     }
 
     void sendRecvNumberOfExParticle(NeighborList & NList,

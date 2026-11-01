@@ -215,8 +215,10 @@ void calcGravity(Tp & pi,
     PS::F64vec xi = pi.pos;
     PS::F64vec vi = pi.vel;
 
-    const PS::S32 np = pp.size();
-    for(PS::S32 j=0; j<np; j++) {
+    // pair list when valid, otherwise all cluster members
+    const PS::S32 np = pi.ngb_valid ? (PS::S32)pi.ngb_list.size() : (PS::S32)pp.size();
+    for(PS::S32 jj=0; jj<np; jj++) {
+            const PS::S32 j = pi.ngb_valid ? pi.ngb_list[jj] : jj;
             if ( pi.id == pp[j].id ) continue;
         
             PS::F64vec xj = pp[j].pos;
@@ -253,6 +255,25 @@ void calcGravity(Tp & pi,
             pi.acc_d  += mj_rij3 *   _K * dr;
             pi.jerk_d += mj_rij3 * ( _K * dv - (3.*alpha_c + dKdt) * dr );
         }
+#ifdef HARD_PAIRLIST_CHECK
+    // Debug: verify that the pair list gives the same force as all pairs.
+    if ( pi.ngb_valid ) {
+        const PS::F64vec acc_l = pi.acc_d, jerk_l = pi.jerk_d;
+        const PS::F64    phi_l = pi.phi_d;
+        pi.ngb_valid = false;
+        calcGravity(pi, pp);
+        pi.ngb_valid = true;
+        const PS::F64vec da = pi.acc_d - acc_l;
+        const PS::F64    sa = sqrt(pi.acc_d*pi.acc_d) + 1.e-300;
+        if ( sqrt(da*da) > 1.e-12*sa || fabs(pi.phi_d - phi_l) > 1.e-12*(fabs(pi.phi_d)+1.e-300) ) {
+            std::cerr << "HARD_PAIRLIST_CHECK failed: id=" << pi.id
+                      << " |da|/|a|=" << sqrt(da*da)/sa
+                      << " n_list=" << pi.ngb_list.size() << " n_cluster=" << pp.size() << std::endl;
+            assert(false);
+        }
+        (void)jerk_l;
+    }
+#endif
 }
 
 template <class Tp, class Tpsys>
@@ -270,8 +291,10 @@ void calcGravity_p(Tp & pi,
     PS::F64vec xpi = pi.xp;
     PS::F64vec vpi = pi.vp;
 
-    const PS::S32 np = pp.size();
-    for(PS::S32 j=0; j<np; j++) {
+    // pair list when valid, otherwise all cluster members
+    const PS::S32 np = pi.ngb_valid ? (PS::S32)pi.ngb_list.size() : (PS::S32)pp.size();
+    for(PS::S32 jj=0; jj<np; jj++) {
+            const PS::S32 j = pi.ngb_valid ? pi.ngb_list[jj] : jj;
             if ( pi.id == pp[j].id ) continue;
 
             PS::F64vec xpj = pp[j].xp;
@@ -326,8 +349,10 @@ void calcGravity_c(Tp & pi,
     PS::F64vec xi = pi.pos;
     PS::F64vec vi = pi.vel;
 
-    const PS::S32 np = pp.size();
-    for(PS::S32 j=0; j<np; j++) {
+    // pair list when valid, otherwise all cluster members
+    const PS::S32 np = pi.ngb_valid ? (PS::S32)pi.ngb_list.size() : (PS::S32)pp.size();
+    for(PS::S32 jj=0; jj<np; jj++) {
+        const PS::S32 j = pi.ngb_valid ? pi.ngb_list[jj] : jj;
         if ( pi.id == pp[j].id ) continue;
         
         PS::F64vec xpj = pp[j].xp;
@@ -379,8 +404,10 @@ void calcJerk(Tp & pi,
     PS::F64vec xi = pi.pos;
     PS::F64vec vi = pi.vel;
 
-    const PS::S32 np = pp.size();
-    for(PS::S32 j=0; j<np; j++){
+    // pair list when valid, otherwise all cluster members
+    const PS::S32 np = pi.ngb_valid ? (PS::S32)pi.ngb_list.size() : (PS::S32)pp.size();
+    for(PS::S32 jj=0; jj<np; jj++) {
+        const PS::S32 j = pi.ngb_valid ? pi.ngb_list[jj] : jj;
         if ( pi.id == pp[j].id ) continue;
         
         PS::F64vec xj = pp[j].pos;
@@ -434,8 +461,10 @@ void calcAccJerk(Tp & pi,
     PS::F64vec xi = pi.pos;
     PS::F64vec vi = pi.vel;
 
-    const PS::S32 np = pp.size();
-    for(PS::S32 j=0; j<np; j++) {
+    // pair list when valid, otherwise all cluster members
+    const PS::S32 np = pi.ngb_valid ? (PS::S32)pi.ngb_list.size() : (PS::S32)pp.size();
+    for(PS::S32 jj=0; jj<np; jj++) {
+        const PS::S32 j = pi.ngb_valid ? pi.ngb_list[jj] : jj;
         if ( pi.id == pp[j].id ) continue;
             
         PS::F64vec xj = pp[j].pos;

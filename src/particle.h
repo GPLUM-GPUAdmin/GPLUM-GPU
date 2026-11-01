@@ -1077,6 +1077,9 @@ public:
     
     PS::F64 time_c;
     
+    std::vector<PS::S32> ngb_list;
+    bool ngb_valid;
+    
     //std::vector<PS::S64> n_list;
     //std::vector<PS::S32> n_hard_list;
     
@@ -1125,6 +1128,7 @@ public:
     //    neighbor = n_hard_list.size();
     //}
     FPHard(){
+        ngb_valid = false;
         x0   = v0   = 0.;
         a0_s = j0_s = 0.;
         a0_d = j0_d = 0.;
@@ -1170,12 +1174,16 @@ public:
         a3_d = fp.a3_d;
         
         time_c = fp.time_c;
+
+        ngb_list  = fp.ngb_list;
+        ngb_valid = fp.ngb_valid;
         
         //copyList(fp.n_list);
         //copyHardList(fp.n_hard_list);
         //std::copy(fp.n_list.begin(),fp.n_list.end(),n_list.begin());
     }
     FPHard(const FPGrav & fp) : FPGrav(fp){
+        ngb_valid = false;
         x0   = v0   = 0.;
         a0_s = j0_s = 0.;
         a0_d = j0_d = 0.;
@@ -1223,6 +1231,8 @@ public:
             a3_d = fp.a3_d;
             
             time_c = fp.time_c;
+            ngb_list  = fp.ngb_list;
+            ngb_valid = fp.ngb_valid;
             
             //copyList(fp.n_list);
             //copyHardList(fp.n_hard_list);
@@ -1253,6 +1263,7 @@ public:
 
             //clearList();
         }
+        ngb_valid = false;
         return *this;
     }
 
@@ -1406,6 +1417,7 @@ void calcRandomVel(Tpsys & pp,
     PS::F64 r_max=0., r_min=-std::numeric_limits<PS::F64>::max();
 #pragma omp parallel for reduction (max: r_max, r_min)
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
         PS::F64vec pos = pp[i].pos;
         PS::F64    r2  = pos.x*pos.x + pos.y*pos.y;
         r_max = std::max(r_max, r2);
@@ -1439,6 +1451,7 @@ void calcRandomVel(Tpsys & pp,
     }
     //#pragma omp parallel for reduction (+:v_ave_loc[:N], v_sq_loc[:N], n_ptcl_loc[:N])
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
         PS::F64vec pos = pp[i].pos;
         PS::F64    r2  = pos.x*pos.x + pos.y*pos.y;
         PS::S32 j = (PS::S32)((sqrt(r2) - r_min) * drinv);
@@ -1451,7 +1464,7 @@ void calcRandomVel(Tpsys & pp,
     }
 
 #ifdef PARTICLE_SIMULATOR_MPI_PARALLEL
-    #MPI_Allreduce(v_ave_loc,  v_ave_glb,  N, PS::GetDataType(*v_ave_loc),  MPI_SUM, MPI_COMM_WORLD);
+    //MPI_Allreduce(v_ave_loc,  v_ave_glb,  N, PS::GetDataType(*v_ave_loc),  MPI_SUM, MPI_COMM_WORLD);
     for(PS::S32 i=0; i<N; i++) v_ave_glb[i]= PS::Comm::getSum(v_ave_loc[i]);
     MPI_Allreduce(v_sq_loc,   v_sq_glb,   N, PS::GetDataType(*v_sq_loc),   MPI_SUM, MPI_COMM_WORLD);
     MPI_Allreduce(n_ptcl_loc, n_ptcl_glb, N, PS::GetDataType(*n_ptcl_loc), MPI_SUM, MPI_COMM_WORLD);
@@ -1479,6 +1492,7 @@ void calcRandomVel(Tpsys & pp,
     }
     #pragma omp parallel for reduction (+:v_disp_loc[:N], n_ptcl_loc[:N])
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
         PS::F64vec pos = pp[i].pos;
         PS::F64    r2  = pos.x*pos.x + pos.y*pos.y;
         PS::F64    ri  = sqrt(r2);
@@ -1523,6 +1537,7 @@ void calcRandomVel(Tpsys & pp,
 
 #pragma omp parallel for
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
         PS::F64vec pos = pp[i].pos;
         PS::F64    r2  = pos.x*pos.x + pos.y*pos.y;
         PS::F64    v_dispi = 0.;
@@ -1558,6 +1573,7 @@ PS::F64 calcRandomVelAll(Tpsys & pp,
 #ifdef ISOTROPIC
 #pragma omp parallel for reduction (+:v_ave_loc, v_sq_loc, n_ptcl_loc)
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
         PS::F64vec vec = pp[i].vel;
         v_ave_loc += vec;
         v_sq_loc  += vec*vec;
@@ -1574,6 +1590,7 @@ PS::F64 calcRandomVelAll(Tpsys & pp,
 #else //ISOTROPIC  
 #pragma omp parallel for reduction (+:v_disp_loc, n_ptcl_loc)
     for(PS::S32 i=0; i<n_loc; i++){
+        if ( pp[i].isDead ) continue;   // deferred removal: mass 0, not part of the statistics
 #if 1
         PS::F64vec pos = pp[i].pos;
         PS::F64    r2  = pos.x*pos.x + pos.y*pos.y;
@@ -1611,7 +1628,10 @@ template <class Tpsys>
 void setCutoffRadii(Tpsys & pp)
 {
     const PS::S32 n_loc = pp.getNumberOfParticleLocal();
-    const PS::S32 n_tot = pp.getNumberOfParticleGlobal();
+    PS::S32 n_alive_loc = 0;
+#pragma omp parallel for reduction(+:n_alive_loc)
+    for(PS::S32 i=0; i<n_loc; i++) if ( !pp[i].isDead ) n_alive_loc ++;
+    const PS::S32 n_tot = PS::Comm::getSum(n_alive_loc);   // alive particles only
 
 #ifndef CONSTANT_RANDOM_VELOCITY
     calcRandomVel(pp, n_tot, n_loc);
@@ -1630,7 +1650,10 @@ template <class Tpsys>
 void setCutoffRadii(Tpsys & pp)
 {
     const PS::S32 n_loc = pp.getNumberOfParticleLocal();
-    const PS::S32 n_tot = pp.getNumberOfParticleGlobal();
+    PS::S32 n_alive_loc = 0;
+#pragma omp parallel for reduction(+:n_alive_loc)
+    for(PS::S32 i=0; i<n_loc; i++) if ( !pp[i].isDead ) n_alive_loc ++;
+    const PS::S32 n_tot = PS::Comm::getSum(n_alive_loc);   // alive particles only
 
 #ifndef CONSTANT_RANDOM_VELOCITY
     PS::F64 v_disp_glb = calcRandomVelAll(pp, n_tot, n_loc);

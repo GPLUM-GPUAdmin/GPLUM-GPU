@@ -33,6 +33,59 @@ PS::F64 getSystemTime(Tpsys & pp)
     }
     return t_s;
 }
+
+template <class Tpsys>
+void invalidateClusterPairList(Tpsys & pp)
+{
+    const PS::S32 n = pp.size();
+    for ( PS::S32 i=0; i<n; i++ ) pp[i].ngb_valid = false;
+}
+
+#ifndef HARD_PAIRLIST_MIN
+#define HARD_PAIRLIST_MIN 32
+#endif
+template <class Tpsys>
+void makeClusterPairList(Tpsys & pp, const bool parallel)
+{
+    if ( (PS::S32)pp.size() < HARD_PAIRLIST_MIN ) {
+        invalidateClusterPairList(pp);
+        return;
+    }
+    const PS::S32 n = pp.size();
+    PS::F64 rs_max = 0.;
+    for ( PS::S32 i=0; i<n; i++ ) {
+        pp[i].ngb_list.clear();
+        if ( pp[i].r_search > rs_max ) rs_max = pp[i].r_search;
+    }
+    std::vector<PS::S32> idx(n);
+    for ( PS::S32 i=0; i<n; i++ ) idx[i] = i;
+    std::sort(idx.begin(), idx.end(),
+              [&](PS::S32 a, PS::S32 b){ return pp[a].pos.x < pp[b].pos.x; });
+
+    // one-sided lists (partner later in x order)
+#pragma omp parallel for schedule(dynamic,16) if(parallel)
+    for ( PS::S32 a=0; a<n; a++ ) {
+        const PS::S32 i = idx[a];
+        const PS::F64vec xi = pp[i].pos;
+        const PS::F64 rsi = pp[i].r_search;
+        for ( PS::S32 b=a+1; b<n; b++ ) {
+            const PS::S32 j = idx[b];
+            if ( pp[j].pos.x - xi.x > rs_max ) break;
+            const PS::F64 rs = std::max(rsi, pp[j].r_search);
+            const PS::F64vec dr = pp[j].pos - xi;
+            if ( dr*dr < rs*rs ) pp[i].ngb_list.push_back(j);
+        }
+    }
+
+    std::vector<PS::S32> n_one(n);
+    for ( PS::S32 i=0; i<n; i++ ) n_one[i] = pp[i].ngb_list.size();
+    for ( PS::S32 i=0; i<n; i++ ) {
+        for ( PS::S32 jj=0; jj<n_one[i]; jj++ ) pp[pp[i].ngb_list[jj]].ngb_list.push_back(i);
+    }
+    for ( PS::S32 i=0; i<n; i++ ) pp[i].ngb_valid = true;
+}
+
+
 template <class Tpsys>
 void mergeAccJerk(Tpsys & pp,
                   std::multimap<PS::S32,PS::S32> & merge_list,
@@ -118,8 +171,11 @@ PS::S32 collisionDetermination(Tpsys & pp,
     PS::S32 psize = pp.size();
     for(PS::S32 i=0; i<psize; i++){
         if ( pp[i].isDead ) continue;
-        for(PS::S32 j=0; j<psize; j++){
-            //PS::S32 pj_id = pp[i].n_hard_list.at(j);
+        // candidates: the pair list when valid, otherwise all members
+        const bool use_list = pp[i].ngb_valid;
+        const PS::S32 nj = use_list ? (PS::S32)pp[i].ngb_list.size() : psize;
+        for(PS::S32 jj=0; jj<nj; jj++){
+            const PS::S32 j = use_list ? pp[i].ngb_list[jj] : jj;
             if ( i == j || pp[j].isDead ) continue;
             PS::F64vec dr = pp[i].xp - pp[j].xp;
             //PS::F64vec dv = pp[i].vp - pp[j].vp;
@@ -228,6 +284,10 @@ PS::F64 calcEnergyCluster(Tpsys & pp)
     return calcEnergyCluster(pp, ekin, ephi_d, ephi_s);
 }
 
+#ifdef HARD_TAIL_DEBUG
+thread_local PS::S64 g_hard_nsub = 0;      // substeps of the last cluster integrated by this thread
+thread_local PS::F64 g_hard_dtmin = 1.e300; // smallest time step used in it
+#endif
 template <class Tpsys>
 void timeIntegrate_multi(Tpsys & pp,
                          PS::F64 time_start,
@@ -238,6 +298,9 @@ void timeIntegrate_multi(Tpsys & pp,
                          PS::F64 & edisp_d,
                          std::vector<Collision> & collision_list)
 {
+#ifdef HARD_TAIL_DEBUG
+    g_hard_nsub = 0; g_hard_dtmin = 1.e300;
+#endif
     using iterator = std::multimap<PS::S32,PS::S32>::iterator;
     std::vector<PS::S32> active_list;
     std::pair<PS::S32,PS::S32> col_pair;
@@ -264,6 +327,7 @@ void timeIntegrate_multi(Tpsys & pp,
     PS::S32 asize = 0;
     active_list.reserve(psize);
 
+    makeClusterPairList(pp, false);
     for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
 #ifdef INTEGRATE_6TH_SUN
     for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
@@ -283,6 +347,10 @@ void timeIntegrate_multi(Tpsys & pp,
     while ( time < time_end ) {
 
         time_s = makeActiveList(pp, active_list);
+#ifdef HARD_TAIL_DEBUG
+        g_hard_nsub ++;
+        if ( !active_list.empty() ) g_hard_dtmin = std::min(g_hard_dtmin, pp[active_list[0]].dt);
+#endif
         
         // Predict
         psize = pp.size();
@@ -417,6 +485,9 @@ void timeIntegrate_multi(Tpsys & pp,
             n_frag += col.collisionOutcome(pfrag);
 #endif
             col.setParticle(pp, pfrag, merge_list, id_next);
+            // the particle set changed (merger / fragments): use all-pairs
+            // loops for the rest of this tree step
+            invalidateClusterPairList(pp);
             edisp += col.calcEnergyDissipation(pp, merge_list);
             edisp_d += col.getHardEnergyDissipation();
             col.setNeighbors(pp);
@@ -525,6 +596,8 @@ void timeIntegrate_multi_omp(Tpsys & pp,
     PS::S32 asize = 0;
     active_list.reserve(psize);
 
+    makeClusterPairList(pp, true);
+#pragma omp parallel for
     for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
 #ifdef INTEGRATE_6TH_SUN
     for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
@@ -675,6 +748,9 @@ void timeIntegrate_multi_omp(Tpsys & pp,
             n_frag += col.collisionOutcome(pfrag);
 #endif
             col.setParticle(pp, pfrag, merge_list, id_next);
+            // the particle set changed (merger / fragments): use all-pairs
+            // loops for the rest of this tree step
+            invalidateClusterPairList(pp);
             edisp += col.calcEnergyDissipation(pp, merge_list);
             edisp_d += col.getHardEnergyDissipation();
             col.setNeighbors(pp);

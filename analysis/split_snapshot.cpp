@@ -87,6 +87,8 @@
 //   + 10 energy fields (%20.15e) -- matching FileHeader::writeAscii /
 //   readAscii in energy.h.  With --header-in the time, id_next and energies
 //   are propagated from the first input's header; otherwise energies are 0
+//   (the runtime then takes the reference energy e_init from its first
+//   energy evaluation, so energy.dat still reports a meaningful error)
 //   and id_next defaults to max_id + 2 (the runtime does id_next = header-1
 //   and then maxes over the actual ids, so max_id+2 yields the next free
 //   id).  Particle lines are copied verbatim (column 1 = id); the id order

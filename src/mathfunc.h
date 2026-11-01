@@ -24,9 +24,6 @@ inline PS::F64 calcErf(PS::F64 x)
 
 inline PS::F64 getGaussian(PS::F64 sigma)
 {
-    // Half-normal magnitude |N(0,sigma)| via Box-Muller.
-    // The previous erfinv-by-Newton scheme overflowed exp(X*X) and returned
-    // NaN/Inf for drand48() samples in the far tail (R -> 1).
     PS::F64 u1;
     do { u1 = drand48(); } while ( u1 <= 0. );
     PS::F64 u2 = drand48();

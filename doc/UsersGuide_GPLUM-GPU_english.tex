@@ -108,6 +108,13 @@ process to a fixed set of CPU cores (explicit binding via
 record the node list and the actual core bindings in the job log; keeping
 these features is recommended, since they make the performance reproducible
 and make stragglers caused by mis-placed processes immediately visible.
+\texttt{run\_Miyabi.sh} also stops the application a few minutes before the
+walltime (\texttt{timeout}, margin scaled with the node count) and then shuts
+the MPS daemons down explicitly on every node, first through \texttt{mpirun}
+and then through \texttt{pbsdsh}, killing them if they do not answer; on
+hundreds of nodes a daemon left behind by a job killed at the walltime
+otherwise keeps the job from being cleaned up.  Leftover daemons from an
+earlier job are removed before the new ones are started.
 When you use a GPU other than H100, also adjust the GPU architecture in
 \texttt{NVCC\_FLAGS} (see above).
 Please use these scripts as references when you prepare a job script for
@@ -305,16 +312,55 @@ The values in parentheses are the default settings of the distributed
       together with a \texttt{Self Times} block that reports the net working
       time of each process with the waiting time at synchronizations
       excluded; the ratio of its maximum to its average measures the load
-      imbalance.
+      imbalance.  An \texttt{Own Times} block further reports the hard-part
+      integration and the cluster construction with every collective
+      excluded, which is the quantity to compare across processes, as well
+      as the synchronization wait of the bookkeeping between the neighbor
+      search and the re-calculation after collisions (this wait is outside
+      the \texttt{Self Times} total), and the
+      local tree construction is broken down into the root-cell reduction,
+      the Morton sort and the cell linking, and the LET communication into
+      the collective (allgather), the exchange of the send counts and the
+      particle data exchange itself, so that waiting for the slowest process
+      can be told apart from the data transfer.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{reuse\_list} (yes) After a step with collisions, the soft forces are
+      re-calculated for the merged system.  With \texttt{reuse\_list = yes}
+      this re-calculation reuses the interaction lists of the step's soft
+      calculation (FDPS \texttt{REUSE\_LIST}), skipping the tree construction,
+      the LET construction, the interaction-list construction and the particle
+      exchange; the forces are identical to those from freshly built lists.
+      To keep the particle set unchanged, the collision partners stay in the
+      system with zero mass until the start of the next step, where they are
+      removed before the particle exchange, and the cut-off radii of the
+      merged particles are updated after the re-calculation.  On steps that
+      write output, re-decompose the domain or add fragments the original
+      full re-calculation is used.  Set \texttt{reuse\_list\_check = yes}
+      to verify the reused forces against freshly built lists at every step
+      (debug only; doubles the cost of the re-calculation).
+      This option is newly added in GPLUM-GPU.
+
+\pitem{wtime\_barrier} (no) With \texttt{calc\_time = yes}, set
+      \texttt{wtime\_barrier} to \texttt{yes} to place a barrier in front of
+      every phase timer, so that the phase totals equal the wall time of the
+      slowest process.  By default no such barrier is inserted (about 13
+      fewer synchronizations per step, which matters on more than a few
+      thousand processes); the phase times of each process then include the
+      waiting absorbed at the next collective, while the \texttt{Own Times}
+      are not affected.
       This option is newly added in GPLUM-GPU.
 
 \pitem{weight\_balance} (no) The domain decomposition equalizes the number of
       particles per process by default.  Set \texttt{weight\_balance} to
       \texttt{yes} to equalize the measured computation time per process
       instead: at every re-decomposition (every \texttt{reset\_step} steps,
-      see Section~\ref{sec:param}), each process is weighted by the CPU time
-      it has spent since the previous decomposition, so that heavily loaded
-      processes receive smaller domains.
+      see Section~\ref{sec:param}), each process is weighted by the net
+      computation time (hard-part integration, cluster construction, tree
+      construction, interaction lists and force kernel, with every
+      collective and its waiting excluded) it has spent since the previous
+      decomposition, so that heavily loaded processes receive smaller
+      domains.
       This option requires \texttt{calc\_time = yes}.  The weight statistics
       are printed to the standard output at each decomposition.
       Note that \texttt{make clean} is required whenever this option is
@@ -471,7 +517,11 @@ the parameter is not set.
       it does not (0).  The format of the header is described in
       Section~\ref{sec:snap}.  When there is no header, the time is set to 0,
       and the number of particles and the energies are calculated from the
-      initial condition file.
+      initial condition file.  A header whose energy fields are all 0 (for
+      example an initial condition written by \texttt{analysis/split\_snapshot}
+      without \texttt{--header-in}) is treated the same way for the reference
+      energy: it is taken from the initial state, so that the energy error in
+      \texttt{energy.dat} is meaningful.
 \pitem{output\_dir} Name of the output directory (\texttt{OUTPUT}).  The
       results are written into the directory with the name set here.  If a
       directory with that name does not exist in the current directory, it is
@@ -1006,6 +1056,18 @@ The information written to \texttt{collision.dat} can be changed by
 rewriting the \texttt{Collision0::write2File} function in
 \texttt{collisionA.h}, or by overriding \texttt{write2File} in the
 \texttt{Collision} class in \texttt{collisionB.h}.
+The records of a step are gathered on rank~0 and written by a background
+thread (\texttt{src/async\_writer.h}), so that the formatting and the
+file I/O of up to $10^5$ collisions per step no longer delay the other
+processes; the content and the order of the file are the same as with
+synchronous output, and the queue is flushed at the end of the run.
+The thread inherits the CPU set of the master thread (with
+\texttt{OMP\_PROC\_BIND} that is a single core, shared with the thread that
+issues all MPI calls of rank~0).  With the environment variable
+\texttt{GPLUM\_WRITER\_BIND=1} it is instead bound, on Linux, to the other
+cores of the process; this is opt-in because the one large run made with it
+was slower than the runs without it and the cause could not be established.
+The core set in use is printed once, at the first write.
 For how to change the collision model, see
 Section~\ref{sec:collision-model}.
 
@@ -1272,18 +1334,20 @@ When you publish results obtained using GPLUM-GPU, please cite the following
 papers:
 
 \begin{enumerate}
-\item Jinno, T., Ishigaki, Y., Saitoh, T. R., Funato, Yoko., Makino, J., in prep.
+\item Jinno, T., Ishigaki, Y., Iwakura, R., Saitoh, T. R., Funato, Y., Makino, J., in prep.
       GPLUM-GPU: A high-performance GPU-accelerated $N$-body simulation code
       for planet formation with a particle--particle particle--tree scheme.
-      Publications of the Astronomical Society of Japan, ?? (?), ???--???.
+      Publications of the Astronomical Society of Japan.
 \item Ishigaki, Y., Kominami, J., Makino, J., Fujimoto, M., Iwasawa, M.,
       2021.  Particle--particle Particle--tree Code for Planetary System
       Formation with Individual Cut-off Method: GPLUM.  Publications of the
       Astronomical Society of Japan, 73 (3), 660--676.
+      \url{https://doi.org/10.1093/pasj/psab028}
 \item Iwasawa, M., Tanikawa, A., Hosono, N., Nitadori, K., Muranushi, T.,
       Makino, J., 2016.  Implementation and performance of FDPS: A framework
       for developing parallel particle simulation codes.  Publications of
-      the Astronomical Society of Japan, 68 (4), 54--75.
+      the Astronomical Society of Japan, 68 (4), 54.
+      \url{https://doi.org/10.1093/pasj/psw053}
 \end{enumerate}
 
 Copyright 2020 Yota Ishigaki, Junko Kominami, Junichiro Makino, Masaki

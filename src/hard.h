@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include <vector>
+#include "async_writer.h"
 //#ifdef PARTICLE_SIMULATOR_THREAD_PARALLEL
 #include "samplesortlib.hpp"
 //#endif
@@ -109,6 +110,42 @@ public:
     std::vector<PS::S32>   frag_recv;
     PS::F64 timers[NHARDTIMERS];
     PS::U32 n_hard_reserved = 0;
+    // Longest single cluster integration of this step on this rank (the
+    // per-step maximum over ranks is what sets the hard-part floor).
+    PS::F64 t_cluster_longest = 0.;
+    PS::S32 n_cluster_longest = 0;
+    PS::S32 ncol_cluster_longest = 0;
+    void noteClusterTime(const PS::F64 t, const PS::S32 n, const PS::S32 ncol) {
+        if ( t > t_cluster_longest ) {
+#pragma omp critical
+            if ( t > t_cluster_longest ) { t_cluster_longest = t; n_cluster_longest = n; ncol_cluster_longest = ncol; }
+        }
+    }
+#ifdef HARD_TAIL_DEBUG
+    // Dump a cluster whose integration took longer than HARD_TAIL_DEBUG seconds.
+    template <class Tvec>
+    void dumpSlowCluster(const Tvec & pc, const PS::F64 t, const PS::S32 ncol, const PS::S64 istep) {
+        if ( t < (PS::F64)HARD_TAIL_DEBUG ) return;
+#pragma omp critical
+        {
+            const PS::S32 n = pc.size();
+            PS::F64 Rmin = 1.e300; PS::S32 imin=-1, jmin=-1;
+            for ( PS::S32 i=0; i<n; i++ ) for ( PS::S32 j=i+1; j<n; j++ ) {
+                if ( pc[i].isDead || pc[j].isDead ) continue;
+                const PS::F64vec dr = pc[i].pos - pc[j].pos;
+                const PS::F64 R = sqrt(dr*dr) / (pc[i].f*pc[i].r_planet + pc[j].f*pc[j].r_planet);
+                if ( R < Rmin ) { Rmin = R; imin = i; jmin = j; }
+            }
+            fprintf(stderr, "[SLOW CLUSTER] rank=%d step=%lld n=%d ncol=%d t=%.3f s substeps=%lld dt_min_used=%.3e  closest pair R=r/(f*(ri+rj))=%.4e (%d,%d)\n",
+                    PS::Comm::getRank(), (long long)istep, n, ncol, t, (long long)g_hard_nsub, g_hard_dtmin, Rmin, imin, jmin);
+            for ( PS::S32 i=0; i<n; i++ )
+                fprintf(stderr, "   id=%lld m=%.3e r_pl=%.3e dt=%.3e acc0=%.3e |acc_d|=%.3e |jerk_d|=%.3e dead=%d merged=%d r_out=%.3e r_search=%.3e\n",
+                        (long long)pc[i].id, pc[i].mass, pc[i].r_planet, pc[i].dt, pc[i].acc0,
+                        sqrt(pc[i].acc_d*pc[i].acc_d), sqrt(pc[i].jerk_d*pc[i].jerk_d), (int)pc[i].isDead, (int)pc[i].isMerged,
+                        pc[i].r_out, pc[i].r_search);
+        }
+    }
+#endif
     
 
     PS::S32 getNumberOfClusterLocal() const { return ptcl_multi.size(); }
@@ -187,6 +224,25 @@ public:
         return edisp;
 #endif
     }
+    // Collision count, energy dissipations and (optionally) the cluster statistics in ONE reduction. 
+    void reduceGlobal(PS::S32 & n_col_glb, PS::F64 & edisp_glb, PS::F64 & edisp_d_glb,
+                      const bool with_stats,
+                      PS::S32 & n_largest_glb, PS::S32 & n_cluster_glb, PS::S32 & n_iso_glb) {
+        PS::F64 loc[5] = { (PS::F64)n_col, edisp, edisp_d,
+                           (PS::F64)ptcl_multi.size(), (PS::F64)list_iso_size };
+        PS::F64 glb[5] = { loc[0], loc[1], loc[2], loc[3], loc[4] };
+#ifdef PARTICLE_SIMULATOR_MPI_PARALLEL
+        PS::Comm::getSum(glb, loc, with_stats ? 5 : 3);
+#endif
+        n_col_glb   = (PS::S32)glb[0];
+        edisp_glb   = glb[1];
+        edisp_d_glb = glb[2];
+        if ( with_stats ) {
+            n_cluster_glb = (PS::S32)glb[3];
+            n_iso_glb     = (PS::S32)glb[4];
+            n_largest_glb = getNumberOfParticleInLargestClusterGlobal();
+        }
+    }
     PS::F64 getHardEnergyDissipationLocal() const { return edisp_d; }
     PS::F64 getHardEnergyDissipationGlobal() const {
 #ifdef PARTICLE_SIMULATOR_MPI_PARALLEL
@@ -239,6 +295,7 @@ public:
 
         n_col = n_frag = 0;
         edisp = edisp_d = 0.;
+        t_cluster_longest = 0.; n_cluster_longest = 0; ncol_cluster_longest = 0;
 	for(auto i=0;i<NHARDTIMERS; i++)timers[i]=0;
 	timers[0]=PS::GetWtime();
     }
@@ -263,7 +320,7 @@ public:
     PS::S32 addFragment2ParticleSystem(Tpsys & pp,
                                        Tpsys2 & ex_pp,
                                        PS::S64 & id_next,
-                                       std::ofstream & fp); 
+                                       AsyncRecordWriter<Collision> & col_writer); 
 };
 
 #if 0
@@ -336,6 +393,7 @@ inline PS::S32 HardSystem::makeList(Tpsys & pp,
 
 #pragma omp parallel for reduction(+:niso,n_ptcl_loc) schedule(static)
     for ( PS::S32 i=0; i<n_pp; i++ ){
+        if ( pp[i].isDead ) continue;          // deferred removal: not part of the hard system
         if (! pp[i].neighbor.number ){
             niso++;
             n_ptcl_loc ++; 
@@ -351,7 +409,7 @@ inline PS::S32 HardSystem::makeList(Tpsys & pp,
     PS::S32 nkeys=0;
 #ifndef PARTICLE_SIMULATOR_THREAD_PARALLEL
     for ( PS::S32 i=0; i<n_pp; i++ ){
-        if ( pp[i].neighbor.number && ! pp[i].isSent ){
+        if ( pp[i].neighbor.number && ! pp[i].isSent && ! pp[i].isDead ){
             keys[nkeys].isin=true;
             keys[nkeys].id=i;
             keys[nkeys].cid=pp[i].id_cluster;
@@ -370,7 +428,7 @@ inline PS::S32 HardSystem::makeList(Tpsys & pp,
         if (iend > n_pp) iend = n_pp;
         auto ntmp=0;
         for(auto j = istart; j<iend; j++){
-            if ( pp[j].neighbor.number && ! pp[j].isSent ){
+            if ( pp[j].neighbor.number && ! pp[j].isSent && ! pp[j].isDead ){
                 workindex[ic*ncpp + ntmp]=j;
                 ntmp++;
             }
@@ -786,8 +844,10 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         PS::F64 edisp_tmp   = 0.;
         PS::F64 edisp_d_tmp = 0.;
         std::vector<Collision> collision_list_tmp;
+        const PS::F64 t_cl0 = PS::GetWtime();
         timeIntegrate_multi_omp(ptcl_multi[i], 0., FP_t::dt_tree,
                                 n_col_tmp, n_frag_tmp, edisp_tmp, edisp_d_tmp, collision_list_tmp);
+        noteClusterTime(PS::GetWtime() - t_cl0, n_p, n_col_tmp);
         if ( n_col_tmp > 0 ){
             n_col  += n_col_tmp;
             n_frag += n_frag_tmp;
@@ -944,10 +1004,13 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
 	PS::F64 edisp_tmp   = 0.;
 	PS::F64 edisp_d_tmp = 0.;
 	std::vector<Collision> collision_list_tmp;
-	//timeIntegrate_multi(ptcl_multi[i], (istep-1)*FP_t::dt_tree, istep*FP_t::dt_tree, f,
-	//                    n_col_tmp, n_frag_tmp, edisp_tmp, edisp_d_tmp, collision_list_tmp);
+	const PS::F64 t_cl0 = PS::GetWtime();
 	timeIntegrate_multi(ptcl_multi[i], 0., FP_t::dt_tree,
 			    n_col_tmp, n_frag_tmp, edisp_tmp, edisp_d_tmp, collision_list_tmp);
+	noteClusterTime(PS::GetWtime() - t_cl0, n_p, n_col_tmp);
+#ifdef HARD_TAIL_DEBUG
+	dumpSlowCluster(ptcl_multi[i], PS::GetWtime() - t_cl0, n_col_tmp, istep);
+#endif
 
 	if ( n_col_tmp > 0 ){
 #pragma omp critical
@@ -1100,7 +1163,7 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
 	for ( PS::S32 ii=n_small; ii<n_all; ii++ ){
 	    PS::S32 i = list_iso[ii - n_small];
 #else
-        for ( PS::S32 i=0; i<n_pp; i++ )if( !pp[i].neighbor.number ){
+        for ( PS::S32 i=0; i<n_pp; i++ )if( !pp[i].neighbor.number && !pp[i].isDead ){
 #endif
 		
 	    
@@ -1180,7 +1243,7 @@ template <class Tpsys, class Tpsys2>
 inline PS::S32 HardSystem::addFragment2ParticleSystem(Tpsys & pp,
                                                       Tpsys2 & ex_pp,
                                                       PS::S64 & id_next,
-                                                      std::ofstream & fp)
+                                                      AsyncRecordWriter<Collision> & col_writer)
 {
     const PS::S32 n_proc = PS::Comm::getNumberOfProc();
     //PS::S32 * n_col_list     = nullptr;
@@ -1296,8 +1359,8 @@ inline PS::S32 HardSystem::addFragment2ParticleSystem(Tpsys & pp,
     PS::Comm::broadcast(&id_next, 1);
 
     if ( PS::Comm::getRank() == 0 ){
-        // Output Collision Information
-        for ( PS::S32 i=0; i<n_col_tot; i++ ) col_list_tot[i].write2File(fp);
+        // Output Collision Information (formatted and written by the background thread)
+        col_writer.write(col_list_tot, n_col_tot);
             
         //delete [] n_col_list;
         //delete [] n_frag_list;

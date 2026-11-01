@@ -53,11 +53,19 @@ collision = yes
 
 output_detail = yes
 calc_time = yes
+# Add a barrier before every phase timer (phase totals then equal the slowest rank). 
+#wtime_barrier = yes
 #weight_balance = yes
 distributed_io = yes
 #snap_binary = yes
 
 p2p_fast = yes
+# Reuse the interaction lists of the step's soft calculation for the
+# re-calculation after collisions (positions unchanged, masses changed).
+reuse_list = yes
+# Self-check of the reused forces against freshly built lists (slow, debug only)
+#reuse_list_check = yes
+
 #use_PIKG = yes
 #debug_time = yes
 
@@ -81,8 +89,8 @@ CFLAGS_KERNEL_EPEP = --kernel-name CalcForceLongEPEP --epi-name EPI_t --epj-name
 CFLAGS_KERNEL_EPSP = --kernel-name CalcForceLongEPSP --epi-name EPI_t --epj-name SPJ_t --force-name Force_t
 
 ## No SIMD conversion
-CFLAGS_KERNEL_EPEP += --conversion-type REFERENCE
-CFLAGS_KERNEL_EPSP += --conversion-type REFERENCE
+CFLAGS_KERNEL_EPEP += --conversion-type reference
+CFLAGS_KERNEL_EPSP += --conversion-type reference
 
 ## SIMD conversion
 ifeq ($(use_AVX2),yes)
@@ -111,7 +119,7 @@ endif
 ifeq ($(use_gpu_cuda),yes)
 CUDA_HOME ?= /usr/local/cuda
 NVCC = $(CUDA_HOME)/bin/nvcc
-## GPU architecture: H100/GH200 (Miyabi-G) = 90, A100 = 80, V100 = 70
+## GPU architecture: H100/GH200 = 90, A100 = 80, V100 = 70
 gpu_arch = 90
 NVCC_FLAGS = -std=c++17 -O3 -arch=sm_$(gpu_arch) --compiler-options '-O3'
 CFLAGS += -DENABLE_GPU_CUDA -DMULTI_WALK_INDEX -I$(CUDA_HOME)/include
@@ -216,9 +224,18 @@ endif
 ifeq ($(weight_balance),yes)
 CFLAGS += -DWEIGHTED_DECOMP
 endif
+ifeq ($(wtime_barrier),yes)
+CFLAGS += -DWTIME_BARRIER
+endif
 
 ifeq ($(p2p_fast),yes)
 CFLAGS += -DUSE_P2P_FAST
+endif
+ifeq ($(reuse_list),yes)
+CFLAGS += -DREUSE_INTERACTION_LIST
+endif
+ifeq ($(reuse_list_check),yes)
+CFLAGS += -DREUSE_LIST_CHECK
 endif
 ifeq ($(debug_time),yes)
 CFLAGS += -DDEBUG_TIME_MISMATCH
@@ -234,7 +251,7 @@ GPU_DEFS = $(filter-out -DPARTICLE_SIMULATOR_USE_SAMPLE_SORT -DPARTICLE_SIMULATO
 
 SRC = main_p3t.cpp
 PROGRAM = gplum.out
-HEADER = mathfunc.h kepler.h energy.h particle.h disk.h gravity.h gravity_kernel.hpp collisionA.h collisionB.h hermite.h hard.h read.h time.h func.h
+HEADER = mathfunc.h kepler.h energy.h particle.h disk.h gravity.h gravity_kernel.hpp collisionA.h collisionB.h hermite.h hard.h read.h time.h func.h async_writer.h
 
 ifeq ($(use_PIKG),yes)
 PIKG_HPP = gravity_kernel_epep.hpp gravity_kernel_epsp.hpp
