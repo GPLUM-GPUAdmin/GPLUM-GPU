@@ -1,0 +1,1411 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[top=25mm,bottom=25mm,left=25mm,right=25mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black]{hyperref}
+\usepackage{parskip}
+
+\setlength{\parindent}{1em}
+\setlength{\parskip}{2pt}
+
+% description-like list used for parameter entries
+\newenvironment{paramlist}
+  {\begin{list}{}{\setlength{\labelwidth}{0pt}\setlength{\leftmargin}{2.5em}\setlength{\itemindent}{-1em}\setlength{\itemsep}{2pt}\setlength{\parsep}{0pt}}}
+  {\end{list}}
+\newcommand{\pitem}[1]{\item \texttt{#1}:~}
+
+\begin{document}
+
+%---------------------------------------------------------------
+%  Title block (logo at top left, in the style of the GPLUM guide)
+%---------------------------------------------------------------
+\begin{minipage}[c]{0.5\textwidth}
+    \includegraphics[width=\textwidth]{GPU_Logo.pdf}
+\end{minipage}%
+\begin{minipage}[c]{0.5\textwidth}
+    \centering
+    {\LARGE\bfseries GPLUM-GPU Users Guide}\\[3ex]
+    {\normalsize Tenri Jinno, Ryutaro Iwakura, Yota Ishigaki,\\
+     Takayuki R. Saitoh, Yoko Funato,\\
+     Junichiro Makino}
+\end{minipage}
+
+\vspace{8ex}
+
+\tableofcontents
+\clearpage
+
+%---------------------------------------------------------------
+\section{Overview of GPLUM-GPU}
+%---------------------------------------------------------------
+
+GPLUM-GPU is a GPU-accelerated version of GPLUM (Ishigaki et al.\ 2021), an
+$N$-body simulation code for planetary system formation based on the P$^3$T
+(particle--particle particle--tree) scheme (Oshino et al.\ 2011).
+In GPLUM-GPU, the gravity calculation of the soft part is offloaded to GPUs
+through FDPS (Iwasawa et al.\ 2016), which accelerates the calculation.
+The current version is GPLUM-GPU\_1.0.
+
+%---------------------------------------------------------------
+\section{Download}
+%---------------------------------------------------------------
+
+The source code of GPLUM-GPU will become available at
+\url{https://github.com/GPLUM-GPUAdmin/GPLUM-GPU} (after acceptance).
+You can download GPLUM-GPU by executing the following command:
+
+\begin{verbatim}
+$ git clone https://github.com/GPLUM-GPUAdmin/GPLUM-GPU.git
+\end{verbatim}
+
+%---------------------------------------------------------------
+\section{File structure}
+%---------------------------------------------------------------
+
+\subsection{Documents}
+
+Documentation files are in the directory \texttt{doc}.
+\texttt{UsersGuide\_GPLUM\_japanese.pdf} is the Japanese users guide of the
+original version of GPLUM.
+\texttt{UsersGuide\_GPLUM-GPU\_english.pdf} is the English users guide of
+GPLUM-GPU (this document).
+
+\subsection{Source files}
+
+The source files are in the directory \texttt{src}.
+
+\subsection{Sample files}
+
+The sample files are in the directory \texttt{sample}.
+The sample files are described below.
+
+\subsubsection{Initial condition file}
+
+\texttt{INIT3000.dat} is a sample of the initial condition file.
+The first line is a header, and the particle information is described from the
+second line.
+For the format of the initial condition file, see Section~\ref{sec:snap}.
+
+\subsubsection{Parameter file}
+
+\texttt{parameter.dat} is a sample of the parameter file.
+For the parameters that can be set, see Section~\ref{sec:param}.
+
+\subsubsection{Job scripts}
+
+\texttt{run\_Fugaku.sh} and \texttt{run\_Miyabi.sh} are examples of job
+scripts for Fugaku and Miyabi, respectively.
+\texttt{run\_cplab12.sh} is an example for a single-node, single-GPU Linux
+cluster (e.g.\ one A100), where one GPU is shared by several MPI processes
+through CUDA MPS; it is run directly with \texttt{bash} instead of being
+submitted to a batch system, and the numbers of MPI processes and available
+CPU cores are set at the top of the script.
+The Miyabi and single-GPU scripts start the CUDA MPS daemon, pin each MPI
+process to a fixed set of CPU cores (explicit binding via
+\texttt{mpirun --map-by ppr:$\ldots$:node:pe=$\ldots$ --bind-to core}), and
+record the node list and the actual core bindings in the job log; keeping
+these features is recommended, since they make the performance reproducible
+and make stragglers caused by mis-placed processes immediately visible.
+\texttt{run\_Miyabi.sh} also stops the application a few minutes before the
+walltime (\texttt{timeout}, margin scaled with the node count) and then shuts
+the MPS daemons down explicitly on every node, first through \texttt{mpirun}
+and then through \texttt{pbsdsh}, killing them if they do not answer; on
+hundreds of nodes a daemon left behind by a job killed at the walltime
+otherwise keeps the job from being cleaned up.  Leftover daemons from an
+earlier job are removed before the new ones are started.
+When you use a GPU other than H100, also adjust the GPU architecture in
+\texttt{NVCC\_FLAGS} (see above).
+Please use these scripts as references when you prepare a job script for
+your own computing environment.
+
+\subsection{Source files for analysis}
+
+Sample source files used for plotting and analyzing the results are in the
+directory \texttt{analysis}.
+For their usage, refer to the documentation in the source files.
+
+\subsection{FDPS}
+
+For the file structure of the directory \texttt{FDPS}, refer to the FDPS
+specification documents.
+If you use another version of FDPS or a development version of FDPS, please
+download it separately.
+
+\subsection{PIKG}
+
+For the file structure of the directory \texttt{PIKG}, refer to the PIKG
+specification documents.
+
+%---------------------------------------------------------------
+\section{Compilation and execution}
+%---------------------------------------------------------------
+
+\subsection{Setting of Makefile}
+
+Compilers and options can be set in \texttt{src/Makefile}.
+
+\subsubsection{Compilers}
+
+The C++ compiler is specified by \texttt{CC} in \texttt{src/Makefile}.
+GPLUM-GPU is written in C++17, so a compiler supporting C++17 is required.
+The following settings are prepared in \texttt{src/Makefile} (uncomment the
+one you want to use):
+
+\begin{paramlist}
+\pitem{g++ -std=c++17} serial or OpenMP build with GCC.  This is the
+      default setting.
+\pitem{mpic++ -std=c++17, mpicxx -std=c++17} MPI-parallel build
+      (GCC + OpenMPI).  Use one of these when \texttt{use\_MPI} is
+      \texttt{yes} (on the Miyabi-G system, load the modules by
+      \texttt{module load gcc ompi cuda}).
+\pitem{FCCpx -Nclang, mpiFCCpx -Nclang -std=c++17} Fujitsu compilers
+      (clang mode) for Fugaku.
+\end{paramlist}
+
+When the GPU is used (\texttt{use\_gpu\_cuda = yes}, see below), the CUDA
+compiler \texttt{nvcc} is also used for the GPU kernel files.
+The path to the CUDA toolkit is specified by \texttt{CUDA\_HOME}
+(default: \texttt{/usr/local/cuda}).
+The GPU architecture is specified by the variable \texttt{gpu\_arch} in
+\texttt{src/Makefile}; the default is \texttt{90} (\texttt{-arch=sm\_90}),
+which targets the NVIDIA H100 GPU of Miyabi-G.
+When you use other GPUs, change it according to their compute capability
+(e.g.\ \texttt{gpu\_arch = 80} for A100).
+
+\subsubsection{Options}
+
+Options are specified in \texttt{src/Makefile}.
+The options that can be specified are described below.
+The values in parentheses are the default settings of the distributed
+\texttt{src/Makefile}.
+
+In the distributed \texttt{src/Makefile}, MPI, OpenMP and GPUs are not used,
+so that the serial version can be compiled with only a C++17 compiler.
+To enable an option, uncomment the corresponding line of
+\texttt{src/Makefile} (e.g.\ change \texttt{\#use\_MPI = yes} to
+\texttt{use\_MPI = yes}).
+The four typical configurations are as follows:
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Configuration & Lines to uncomment & \texttt{CC} \\
+\hline
+serial (GPLUM) & none & \texttt{g++} \\
+OpenMP (GPLUM) & \texttt{use\_OpenMP} & \texttt{g++} \\
+OpenMP + MPI (GPLUM) & \texttt{use\_OpenMP}, \texttt{use\_MPI} & \texttt{mpicxx} \\
+OpenMP + MPI + GPU (GPLUM-GPU) & \texttt{use\_OpenMP}, \texttt{use\_MPI},
+  \texttt{use\_gpu\_cuda} & \texttt{mpicxx} \\
+\hline
+\end{tabular}
+\end{center}
+
+Execute \texttt{make clean} before \texttt{make} whenever a setting of
+\texttt{src/Makefile} is changed.
+
+\begin{paramlist}
+
+\pitem{use\_MPI} (no) Set \texttt{use\_MPI} to \texttt{yes} to use MPI.
+      An MPI compiler must be specified by \texttt{CC}.
+
+\pitem{use\_OpenMP} (no) Set \texttt{use\_OpenMP} to \texttt{yes} to use
+      OpenMP.
+
+\pitem{use\_gpu\_cuda} (no) Set \texttt{use\_gpu\_cuda} to \texttt{yes} to
+      offload the gravity calculation of the soft part (tree part) to GPUs
+      with CUDA.  This option is newly added in GPLUM-GPU.
+      The GPU kernel source file is selected automatically according to the
+      \texttt{quadrupole} option: \texttt{force\_gpu\_cuda\_quad.cu}
+      (quadrupole) or \texttt{force\_gpu\_cuda\_mono.cu} (monopole).
+      All the preprocessor macros given to the C++ compiler are automatically
+      forwarded to \texttt{nvcc}, so that the CPU side and the GPU side are
+      always compiled with a consistent set of options.
+
+\pitem{gpu\_use\_double} (no) The GPU force kernels compute in single
+      precision by default.  Set \texttt{gpu\_use\_double} to \texttt{yes}
+      to compute them in double precision.
+      Note that \texttt{make clean} is required whenever this option is
+      changed.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{ngb\_list\_max} (unset; default value 8) Length of the neighbor index
+      list that the GPU force kernel returns for each particle.  Particles
+      with more neighbors than this number fall back to a neighbor re-search
+      on the CPU, so a larger value reduces the CPU cost in strongly
+      clustered systems at the price of larger GPU buffers and transfers.
+      The value must be a multiple of 4.
+      Note that \texttt{make clean} is required whenever this option is
+      changed.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{SIMD instructions} SIMD instructions are not used by default.
+      AVX2, AVX-512, or SVE can be used for the CPU force kernels generated by
+      PIKG.  To use them, set \texttt{use\_AVX2}, \texttt{use\_AVX512}, or
+      \texttt{use\_SVE} to \texttt{yes} (these take effect when
+      \texttt{use\_PIKG} is set to \texttt{yes}).
+      For details of the compiler options for SIMD instructions, refer to the
+      manual of the compiler you use.
+
+\pitem{use\_PIKG} (no) Set \texttt{use\_PIKG} to \texttt{yes} to use the CPU
+      force kernels generated by PIKG from
+      \texttt{gravity\_kernel\_epep.pikg} and
+      \texttt{gravity\_kernel\_epsp.pikg}.
+      By default, the hand-written kernels in \texttt{gravity\_kernel.hpp}
+      are used.
+
+\pitem{individual\_cutoff} (yes) By default of the original GPLUM, a shared
+      cut-off radius is used.  Set \texttt{individual\_cutoff} to \texttt{yes}
+      to use individual cut-off radii for individual particles.
+
+\pitem{quadrupole} (yes) Multipole expansion of the tree is up to monopole by
+      default of the original GPLUM.  Set \texttt{quadrupole} to \texttt{yes}
+      to expand up to quadrupole.
+
+\pitem{polar\_coordinate} (yes) The domain decomposition uses the Cartesian
+      coordinate system by default of the original GPLUM.  Set
+      \texttt{polar\_coordinate} to \texttt{yes} to use polar coordinates for
+      the domain decomposition.
+
+\pitem{isotropic} (no) The random velocity of a particle is defined as the
+      difference from the Kepler velocity by default.  Set \texttt{isotropic}
+      to \texttt{yes} for systems in which particles move isotropically.
+      For the calculation method of random velocities, see
+      Section~\ref{sec:gravity}.
+
+\pitem{gas\_drag} (no) There is no gas drag by default.  Set
+      \texttt{gas\_drag} to \texttt{yes} to include gas drag.  The gas drag
+      model of Adachi et al.\ (1976) is used.
+      In GPLUM-GPU the velocity-dependent gas accelerations (gas drag and
+      Type-I migration) are evaluated with a midpoint predictor--corrector
+      within the tree-step kick, which makes their damping terms
+      second-order accurate in $\Delta t_{\rm tree}$ (the original code used
+      a single explicit evaluation, i.e.\ first order).  The scheme is still
+      explicit, so damping timescales shorter than $\Delta t_{\rm tree}$
+      remain unstable and require a smaller \texttt{dt\_tree}.
+
+\pitem{type\_I\_migration} (no) Set \texttt{type\_I\_migration} to
+      \texttt{yes} to include Type-I migration and the damping of
+      eccentricities and inclinations by the gas disk, following the
+      prescription of Ida et al.\ (2020, MNRAS, 494, 5666).
+      It acts only on particles more massive than the parameter
+      \texttt{m\_typeI} (see Section~\ref{sec:param}), and the migration rate
+      can be scaled by the parameter \texttt{f\_typeI}.
+      The surface density, the scale height, and their power-law indices are
+      derived from the same gas-disk model as the gas drag
+      (\texttt{alpha\_gas}, \texttt{beta\_gas}, \texttt{f\_gas},
+      \texttt{tau\_gas}), so the two effects are always consistent with each
+      other, including the exponential gas dissipation.
+      This option requires \texttt{gas\_drag = yes}.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{integrate\_6th} (no) By default, the interaction with the central star
+      and the mutual gravitational interactions between particles in the hard
+      part are integrated with the 4th-order Hermite scheme.  Set
+      \texttt{integrate\_6th} to \texttt{yes} to integrate the interaction
+      with the central star with the 6th-order Hermite scheme.
+
+\pitem{collision} (yes) Collision judgment between particles is not performed
+      by default of the original GPLUM.  Set \texttt{collision} to
+      \texttt{yes} to perform collision judgment.
+
+\pitem{Kominami, Chambers, Shibata} (no) When collision judgment is performed,
+      the perfect accretion model is used by default.
+      Set \texttt{Kominami} to \texttt{yes} to use the collisional fragmentation
+      model of Kominami et al.\ (in prep.).
+      Set \texttt{Chambers} to \texttt{yes} to use the fragmentation model of
+      Chambers (2013).
+      Set \texttt{Shibata} to \texttt{yes} to use the model of Shibata et al.
+      For how to use other collisional fragmentation models, see
+      Section~\ref{sec:collision-model}.
+
+\pitem{merge\_binary} (no) Set \texttt{merge\_binary} to \texttt{yes} to
+      replace a pair of planetesimals forming a binary with a single
+      super-particle.
+
+\pitem{output\_detail} (yes) Set \texttt{output\_detail} to \texttt{yes} to
+      increase the contents written to the output files.  For details, see
+      Section~\ref{sec:energy}.
+
+\pitem{calc\_time} (yes) Set \texttt{calc\_time} to \texttt{yes} to measure
+      the breakdown of the calculation time (tree construction, interaction
+      list construction, force kernel, hard part, communication, etc.).
+      The measured times are printed at the end of the run and are also
+      appended to the file \texttt{time.log} in the output directory.
+      For each entry, statistics over all processes (maximum with the rank
+      that attains it, average, and standard deviation) are printed as well,
+      together with a \texttt{Self Times} block that reports the net working
+      time of each process with the waiting time at synchronizations
+      excluded; the ratio of its maximum to its average measures the load
+      imbalance.  An \texttt{Own Times} block further reports the hard-part
+      integration and the cluster construction with every collective
+      excluded, which is the quantity to compare across processes, as well
+      as the synchronization wait of the bookkeeping between the neighbor
+      search and the re-calculation after collisions (this wait is outside
+      the \texttt{Self Times} total), and the
+      local tree construction is broken down into the root-cell reduction,
+      the Morton sort and the cell linking, and the LET communication into
+      the collective (allgather), the exchange of the send counts and the
+      particle data exchange itself, so that waiting for the slowest process
+      can be told apart from the data transfer.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{reuse\_list} (yes) After a step with collisions, the soft forces are
+      re-calculated for the merged system.  With \texttt{reuse\_list = yes}
+      this re-calculation reuses the interaction lists of the step's soft
+      calculation (FDPS \texttt{REUSE\_LIST}), skipping the tree construction,
+      the LET construction, the interaction-list construction and the particle
+      exchange; the forces are identical to those from freshly built lists.
+      To keep the particle set unchanged, the collision partners stay in the
+      system with zero mass until the start of the next step, where they are
+      removed before the particle exchange, and the cut-off radii of the
+      merged particles are updated after the re-calculation.  On steps that
+      write output, re-decompose the domain or add fragments the original
+      full re-calculation is used.  Set \texttt{reuse\_list\_check = yes}
+      to verify the reused forces against freshly built lists at every step
+      (debug only; doubles the cost of the re-calculation).
+      This option is newly added in GPLUM-GPU.
+
+\pitem{wtime\_barrier} (no) With \texttt{calc\_time = yes}, set
+      \texttt{wtime\_barrier} to \texttt{yes} to place a barrier in front of
+      every phase timer, so that the phase totals equal the wall time of the
+      slowest process.  By default no such barrier is inserted (about 13
+      fewer synchronizations per step, which matters on more than a few
+      thousand processes); the phase times of each process then include the
+      waiting absorbed at the next collective, while the \texttt{Own Times}
+      are not affected.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{weight\_balance} (no) The domain decomposition equalizes the number of
+      particles per process by default.  Set \texttt{weight\_balance} to
+      \texttt{yes} to equalize the measured computation time per process
+      instead: at every re-decomposition (every \texttt{reset\_step} steps,
+      see Section~\ref{sec:param}), each process is weighted by the net
+      computation time (hard-part integration, cluster construction, tree
+      construction, interaction lists and force kernel, with every
+      collective and its waiting excluded) it has spent since the previous
+      decomposition, so that heavily loaded processes receive smaller
+      domains.
+      This option requires \texttt{calc\_time = yes}.  The weight statistics
+      are printed to the standard output at each decomposition.
+      Note that \texttt{make clean} is required whenever this option is
+      changed.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{distributed\_io} (no) Set \texttt{distributed\_io} to \texttt{yes} to
+      use distributed (per-process) file input/output.  Each MPI process
+      reads/writes its own file whose name is the base name followed by the
+      number of MPI processes and the suffix \texttt{\_r}$XXXX$ (the
+      process rank), e.g.\ \texttt{snap000001.dat1152\_r0003}.  This avoids
+      the concentration of I/O on rank~0 in large-scale runs.
+      Note that with this option the initial condition file is also read in
+      this per-process form: a single initial condition file must be split
+      beforehand (see \texttt{sample/split\_Miyabi.sh} and
+      \texttt{analysis/split\_snapshot.cpp}), and a snapshot written with
+      distributed I/O must be restarted with the same number of MPI
+      processes.
+      This option is newly added in GPLUM-GPU.
+
+\pitem{p2p\_fast} (yes) Set \texttt{p2p\_fast} to \texttt{yes} to exchange the
+      local essential trees (LET) between processes with point-to-point
+      communication instead of all-to-all communication.  This reduces the
+      communication cost in runs with a large number of MPI processes.
+
+\pitem{debug\_time} (no) Set \texttt{debug\_time} to \texttt{yes} to enable
+      consistency checks of particle times in the hard part
+      (for debugging only; do not use for production runs).
+
+\end{paramlist}
+
+\subsubsection{FDPS and PIKG}
+
+The paths to \texttt{FDPS/src/} and \texttt{PIKG/} are set by
+\texttt{PS\_PATH\_FDPS} and \texttt{PS\_PATH\_PIKG} in
+\texttt{src/Makefile}, respectively.
+If you use other versions of FDPS and PIKG, or their development versions,
+download them separately and set the paths to the corresponding directories.
+
+\subsection{Compilation}
+
+To compile, move to the directory \texttt{GPLUM-GPU/src} and execute the
+following command:
+
+\begin{verbatim}
+$ make clean
+$ make
+\end{verbatim}
+
+The executable file \texttt{gplum.out} is created in the directory
+\texttt{GPLUM-GPU/src}.
+With the distributed \texttt{src/Makefile}, the serial version is compiled.
+To compile the OpenMP, MPI or GPU version, edit \texttt{src/Makefile} as
+described in the previous subsection before executing these commands.
+
+\subsection{Execution}
+
+Move the executable file \texttt{gplum.out} and a parameter file to the
+directory where you perform the calculation, and execute as follows.
+When you use MPI parallelization and/or GPUs, refer to the manual of the
+environment you use (see also the job scripts in the directory
+\texttt{sample}).
+
+\begin{verbatim}
+$ ./gplum.out
+\end{verbatim}
+
+An output directory is created in the current directory, and the results are
+written into the output directory.
+For the format of the outputs, see Section~\ref{sec:output}.
+
+The command-line options are described below.
+When the same parameter is set both by a command-line option and in the
+parameter file, the setting of the command-line option has priority.
+
+\begin{paramlist}
+
+\pitem{-p} Specifies the parameter file.  If this option is not given, the
+      parameter file is \texttt{parameter.dat}.  Use this option when you use
+      a parameter file whose name is not \texttt{parameter.dat}.
+
+\pitem{-r} Specify this option when you restart a calculation.  With this
+      option, the initial condition is read from the file for re-calculation
+      \texttt{snap\_tmp.dat} in the output directory, and the calculation is
+      restarted.
+
+\pitem{-i} Specifies the initial condition file.
+
+\pitem{-s} Specifies the seed of the random numbers used for the creation of
+      initial conditions and in the collisional fragmentation models.
+
+\pitem{-e} Specifies the upper limit of the wall-clock time.  When the
+      elapsed time exceeds this limit, the program moves to the termination
+      procedure, ignoring the termination condition set in the parameter
+      file.  The unit is hours.
+
+\pitem{-o} Specifies the name of the output directory.  The results are
+      written into the directory with the name set by this option.  If a
+      directory with that name does not exist in the execution directory, it
+      is created.
+
+\pitem{-D} Specifies the tree time step $\Delta t_{\rm tree}$ by an integer.
+      When the integer specified by this option is $n$, the tree time step is
+      set to $\Delta t_{\rm tree} = 2^{-n}$.
+
+\pitem{-R} Specifies the parameter $\tilde{R}_{{\rm cut},0}$ which determines
+      the cut-off radii of particles.
+
+\pitem{-S} Specifies the parameter $\tilde{R}_{{\rm cut},1}$ which determines
+      the cut-off radii of particles.
+      For details of $\tilde{R}_{{\rm cut},0}$ and
+      $\tilde{R}_{{\rm cut},1}$, see Section~\ref{sec:gravity}.
+
+\pitem{-x} Specifies the number of divisions of the root domain in the $x$
+      direction.  When polar coordinates are used for the domain
+      decomposition, it specifies the number of divisions of the root domain
+      in the $\theta$ direction.
+
+\pitem{-y} Specifies the number of divisions of the root domain in the $y$
+      direction.  When polar coordinates are used for the domain
+      decomposition, it specifies the number of divisions of the root domain
+      in the $r$ direction.
+
+\end{paramlist}
+
+For the domain decomposition, see also the FDPS manual.
+
+%---------------------------------------------------------------
+\section{Input parameters}\label{sec:param}
+%---------------------------------------------------------------
+
+The parameters that can be set in the parameter file are described below.
+The units of length, mass, and time are AU, $M_\odot$, and ${\rm year}/2\pi$,
+respectively.
+If \texttt{MKS} or \texttt{CGS} is appended to the end of a value, the value
+is interpreted in MKS units or CGS units, respectively.
+For example, if \texttt{2.0CGS} is given as the value of a parameter with the
+dimension of density, $2.0~{\rm g/cm^3}$ is converted to the unit of
+$M_\odot/{\rm AU}^3$.
+The value in parentheses in each item below is the default value used when
+the parameter is not set.
+
+\subsection{Random seed}
+
+\begin{paramlist}
+\pitem{seed} Random seed (1).  The seed of the random numbers used for the
+      creation of initial conditions and in the collisional fragmentation
+      models.
+\end{paramlist}
+
+\subsection{Input and output}
+
+\begin{paramlist}
+\pitem{init\_file} Name of the initial condition file
+      (\texttt{INIT\_3000.dat}).  The format of the initial condition file is
+      described in Section~\ref{sec:snap}.
+\pitem{Header} Set 1 when the initial condition file has a header, and 0 when
+      it does not (0).  The format of the header is described in
+      Section~\ref{sec:snap}.  When there is no header, the time is set to 0,
+      and the number of particles and the energies are calculated from the
+      initial condition file.  A header whose energy fields are all 0 (for
+      example an initial condition written by \texttt{analysis/split\_snapshot}
+      without \texttt{--header-in}) is treated the same way for the reference
+      energy: it is taken from the initial state, so that the energy error in
+      \texttt{energy.dat} is meaningful.
+\pitem{output\_dir} Name of the output directory (\texttt{OUTPUT}).  The
+      results are written into the directory with the name set here.  If a
+      directory with that name does not exist in the current directory, it is
+      created.
+\pitem{Restart} Set 1 to restart a calculation, and 0 otherwise (0).  When
+      this value is set to 1, the initial condition is read from the output
+      for re-calculation (\texttt{snap\_tmp.dat}) in the output directory,
+      and the calculation is restarted.
+\end{paramlist}
+
+\subsection{Initial conditions of the planetesimal disk}
+
+These parameters are not used when the initial conditions are read from an
+initial condition file.
+The surface density of the planetesimal disk $\Sigma_{\rm d}$ is modeled as
+(Hayashi 1981)
+\begin{equation}
+\Sigma_{\rm d} =
+\begin{cases}
+\displaystyle 10 f_{\rm d}\left(\frac{r}{1~{\rm AU}}\right)^{-p}~{\rm g~cm^{-2}}
+& (r \le a_{\rm ice}) \\[2ex]
+\displaystyle 10 f_{\rm d}\,\eta_{\rm ice}\left(\frac{r}{1~{\rm AU}}\right)^{-p}~{\rm g~cm^{-2}}
+& (r > a_{\rm ice}),
+\end{cases}
+\label{eq:sigmad}
+\end{equation}
+where $r$ is the distance from the central star.
+
+\begin{paramlist}
+\pitem{makeInit} Set 1 to create the initial conditions of particles inside
+      the program, and 0 to read them from a file (0).  When this value is
+      set to 1, the initial conditions of particles are created inside the
+      program even if an initial condition file is set.
+\pitem{n\_init} Initial number of particles $n_{\rm init}$ (0).
+\pitem{m\_init} Initial mass of a particle $m_{\rm init}$ (0.0).  When either
+      one of $n_{\rm init}$ and $m_{\rm init}$ is specified, the other is set
+      so as to follow Eq.~(\ref{eq:sigmad}), and particles are distributed
+      following Eq.~(\ref{eq:sigmad}).  When both are specified, particles
+      are distributed so as to follow Eq.~(\ref{eq:sigmad}) by adjusting the
+      value of $f_{\rm d}$, regardless of the value of $f_{\rm d}$ that is
+      set.  When neither is specified, an error occurs.
+\pitem{p} Power-law index $p$ of $\Sigma_{\rm d}$ with respect to $r$ (1.5).
+\pitem{f\_dust} Scaling factor $f_{\rm d}$ of $\Sigma_{\rm d}$ (0.71).
+\pitem{eta\_ice} Ice boundary factor $\eta_{\rm ice}$ in the region outside
+      the snow line (4.2).
+\pitem{a\_in} Inner boundary $a_{\rm in}$ of the region where initial
+      planetesimals are distributed (0.98).
+\pitem{a\_out} Outer boundary $a_{\rm out}$ of the region where initial
+      planetesimals are distributed (1.02).
+\pitem{a\_ice} Radius of the snow line $a_{\rm ice}$ (2.0).
+\end{paramlist}
+
+\subsection{Gas disk}
+
+These parameters are not used unless \texttt{-DGAS\_DRAG} is enabled by the
+compile options.
+The gas density $\rho_{\rm g}$ and the disk temperature $T$ are modeled
+as (Hayashi 1981)
+\begin{align}
+\rho_{\rm g} &= 1.4\times10^{-9} f_{\rm g}
+\left(\frac{r}{1~{\rm AU}}\right)^{-\alpha}~{\rm g~cm^{-3}}, \\
+T &= 2.8\times10^{2}
+\left(\frac{L_*}{L_\odot}\right)^{1/4}
+\left(\frac{r}{1~{\rm AU}}\right)^{-\beta}~{\rm K},
+\end{align}
+where $r$ is the distance from the central star and $L_*$ is the stellar
+luminosity.
+The corresponding surface density, used by the Type-I migration, is
+\begin{equation}
+\Sigma_{\rm g} = \sqrt{2\pi}\,\rho_{\rm g} h r
+\simeq 1.7\times10^{3} f_{\rm g}
+\left(\frac{a}{1~{\rm AU}}\right)^{-p}~{\rm g~cm^{-2}},
+\qquad p = \alpha - \frac{3-\beta}{2},
+\end{equation}
+where $h = c_{\rm s}/v_{\rm K}$ is the disk aspect ratio.
+The radial extent of the gas disk can be limited: an inner cavity
+multiplies $\rho_{\rm g}$ by the smooth factor
+$\left[1 + \tanh\{(r - r_{\rm cav})/\Delta r_{\rm cav}\}\right]/2$,
+and an outer edge sets $\rho_{\rm g} = 0$ for $r > r_{\rm out,gas}$
+(sharp cut).  Since both act on $\rho_{\rm g}$, the gas drag and the
+Type-I migration (including its $e$/$i$ damping) are suppressed
+consistently.
+(The expression
+$\Sigma_{\rm g} = 2400 f_{\rm g} (a/1~{\rm AU})^{-3/2}~{\rm g\,cm^{-2}}$
+in the original GPLUM document follows the normalization of
+Ida \& Lin (2004) and is not used here.)
+The gas drag model of Adachi et al.\ (1976) is used.
+
+\begin{paramlist}
+\pitem{alpha\_gas} Power-law index $\alpha$ of $\rho_{\rm g}$ with respect to
+      $r$ (11.0/4.0).
+\pitem{beta\_gas} Power-law index $\beta$ of $T$ with respect to $r$ (0.5).
+\pitem{f\_gas} Scaling factor $f_{\rm g}$ of the gas disk (1.0).
+      The factor multiplies the Hayashi (1981) values directly, so the
+      default \texttt{f\_gas = 1.0} corresponds to the minimum-mass solar
+      nebula ($\Sigma_{\rm g} \simeq 1700~{\rm g\,cm^{-2}}$ at 1 AU).
+\pitem{tau\_gas} Dissipation timescale $\tau_{\rm gas}$ of the gas disk (0).
+      When this value is set to a non-zero value, $\rho_{\rm g}$ changes
+      following $\exp(-t/\tau_{\rm gas})$, where $t$ is the time of the
+      system.  When this value is set to 0, $\rho_{\rm g}$ does not change in
+      time.
+\pitem{C\_d} Non-dimensional gas drag coefficient $C_{\rm D}$ (1.0).
+\pitem{mu} Mean molecular weight $\mu$ of the gas (2.34).
+\pitem{L\_star} Stellar luminosity $L_*$ in units of the solar luminosity
+      (1.0).  It scales the disk temperature as $T \propto L_*^{1/4}$
+      (and hence the sound speed and the aspect ratio as
+      $c_{\rm s}, h \propto L_*^{1/8}$), which enters the gas drag, the
+      pressure-gradient parameter $\eta$, and the Type-I migration
+      timescales consistently.  Set it together with \texttt{m\_sun} when
+      modeling a star different from the Sun.
+      This parameter is newly added in GPLUM-GPU.
+\pitem{r\_cav\_gas} Center $r_{\rm cav}$ of the inner cavity of the gas
+      disk in AU (0).  When set to a positive value, the gas density is
+      multiplied by
+      $[1 + \tanh\{(r - r_{\rm cav})/\Delta r_{\rm cav}\}]/2$; when set to
+      0, there is no inner cavity.
+      This parameter is newly added in GPLUM-GPU.
+\pitem{dr\_cav\_gas} Transition width $\Delta r_{\rm cav}$ of the inner
+      cavity in AU (0.001).
+      This parameter is newly added in GPLUM-GPU.
+\pitem{r\_out\_gas} Outer edge $r_{\rm out,gas}$ of the gas disk in AU (0).
+      The gas density is set to 0 for $r > r_{\rm out,gas}$ (sharp cut);
+      when set to 0, there is no outer edge.
+      This parameter is newly added in GPLUM-GPU.
+\pitem{m\_typeI} Mass threshold above which Type-I migration acts, in units
+      of the solar mass ($3.0404\times10^{-8}$, i.e.\ about $0.01\,M_\oplus$).
+      Used only when the \texttt{type\_I\_migration} option is enabled.
+\pitem{f\_typeI} Efficiency factor multiplying the Type-I migration rate
+      $1/\tau_a$ (1.0).  Values smaller than 1 slow down the migration while
+      leaving the eccentricity and inclination damping unchanged.
+      Used only when the \texttt{type\_I\_migration} option is enabled.
+\end{paramlist}
+
+When the \texttt{type\_I\_migration} option is enabled, the migration and
+damping timescales $\tau_a$, $\tau_e$, $\tau_i$ of Ida et al.\ (2020) are
+evaluated with the surface density
+$\Sigma_{\rm g} = \sqrt{2\pi}\,\rho_{\rm g} h r$ and the aspect ratio
+$h = c_{\rm s}/v_{\rm K}$ of the gas model above; the corresponding
+power-law indices are $p = \alpha - (3-\beta)/2$ and $q = \beta$
+(the defaults give $p = 3/2$ and $q = 1/2$).
+
+\subsection{Domain decomposition}
+
+\begin{paramlist}
+\pitem{coef\_ema} Smoothing factor of the exponential moving average of the
+      domain decomposition (0.3).
+\pitem{nx, ny} Numbers of divisions $n_x$, $n_y$ of the root domain in the
+      $x$ and $y$ directions (integers such that $n_x n_y$ equals the number
+      of MPI processes).  When polar coordinates are used for the
+      decomposition, they are the numbers of divisions of the root domain in
+      the $\theta$ and $r$ directions, respectively.
+      For the domain decomposition, see also the FDPS manual.
+\pitem{reset\_step} Interval in steps at which the domain decomposition is
+      redone (1024).  The cut-off radii are also reset at this interval.
+      When the \texttt{weight\_balance} option is enabled, the
+      computation-time-balanced decomposition is applied at this interval as
+      well; a smaller value (e.g.\ 128) lets the load balancing follow the
+      evolving disk more closely at a negligible extra cost.
+\end{paramlist}
+
+\subsection{Tree}
+
+\begin{paramlist}
+\pitem{theta} Opening angle $\theta$ of the tree (0.5).
+\pitem{n\_leaf\_limit} Maximum number of particles at which the tree stops
+      being divided (8).
+\pitem{n\_group\_limit} Maximum number of particles which share an
+      interaction list (256).
+\end{paramlist}
+
+\subsection{Time steps}
+
+\begin{paramlist}
+\pitem{t\_end} Time $t_{\rm end}$ of the system at which the program
+      finishes (1.0).
+\pitem{dt\_tree} Tree time step $\Delta t_{\rm tree}$ (1/32).  It must be a
+      power of 2.
+\pitem{dt\_snap} Time interval $\Delta t_{\rm snap}$ of the output of the
+      snapshot files \texttt{snap$N$.dat} (1/32).  It must be an integer
+      multiple of $\Delta t_{\rm tree}$.  The output to \texttt{energy.dat}
+      is also done at this interval.
+\pitem{dt\_snap\_tmp} Time interval of the output of the file for
+      re-calculation \texttt{snap\_tmp.dat} (1/32).  It must be an integer
+      multiple of $\Delta t_{\rm tree}$.
+\pitem{dt\_min} Minimum value $\Delta t_{\rm min}$ of the time steps in the
+      Hermite scheme (1/8192).  It must be a power of 2, and must satisfy
+      $\Delta t_{\rm min} < 0.5\,\Delta t_{\rm tree}$.
+\pitem{eta, eta\_sun} Parameters $\eta$, $\eta_{\rm sun}$ which determine the
+      time steps in the Hermite scheme (0.01, 0.01).
+\pitem{eta\_0, eta\_sun0} Parameters $\eta_0$, $\eta_{{\rm sun},0}$ which
+      determine the initial time steps in the Hermite scheme (0.001, 0.001).
+\pitem{alpha} Parameter $\alpha$ which determines the time steps in the
+      Hermite scheme (1.0).
+\end{paramlist}
+
+In the Hermite scheme, the time step of the next step is set to a power of 2
+based on
+\begin{equation}
+\Delta t^{*} = \min\left(
+\eta\sqrt{\frac{\sqrt{|\boldsymbol{a}_{\rm int}|^{2}
+                       +\alpha^{2}{a_{0}}^{2}}\,|\boldsymbol{s}_{\rm int}|
+                +|\boldsymbol{j}_{\rm int}|^{2}}
+               {|\boldsymbol{j}_{\rm int}||\boldsymbol{c}_{\rm int}|
+                +|\boldsymbol{s}_{\rm int}|^{2}}},\;
+\eta_{\rm sun}\sqrt{\frac{|\boldsymbol{a}_{\rm sun}||\boldsymbol{s}_{\rm sun}|
+                +|\boldsymbol{j}_{\rm sun}|^{2}}
+               {|\boldsymbol{j}_{\rm sun}||\boldsymbol{c}_{\rm sun}|
+                +|\boldsymbol{s}_{\rm sun}|^{2}}}
+\right).
+\label{eq:dt}
+\end{equation}
+Here $\boldsymbol{a}$, $\boldsymbol{j}$, $\boldsymbol{s}$, $\boldsymbol{c}$
+are the acceleration of the hard part of a particle and its first, second,
+and third time derivatives; the subscripts int and sun denote the
+interactions between particles and the interaction with the central star,
+respectively.
+$a_0$ is the magnitude of the non-cutoff acceleration due to the
+interactions with neighboring particles, averaged when there are multiple
+neighboring particles.
+The initial time step and the time step just after a collision are, however,
+set to a power of 2 based on
+\begin{equation}
+\Delta t^{*} = \min\left(
+\eta_{0}\frac{\sqrt{|\boldsymbol{a}_{\rm int}|^{2}+\alpha^{2}{a_{0}}^{2}}}
+             {|\boldsymbol{j}_{\rm int}|},\;
+\eta_{{\rm sun},0}\frac{|\boldsymbol{a}_{\rm sun}|}{|\boldsymbol{j}_{\rm sun}|}
+\right).
+\label{eq:dt0}
+\end{equation}
+
+\subsection{Gravitational interaction}\label{sec:gravity}
+
+\begin{paramlist}
+\pitem{m\_sun} Mass of the central star $m_{\rm Sun}$ (1.0).
+\pitem{dens} Mean density of particles $\rho_{\rm planet}$
+      ($5.049667\times10^{6}$ in simulation units, i.e.\
+      $3~{\rm g\,cm^{-3}}$; densities are most conveniently given in CGS
+      units with the suffix \texttt{CGS}, e.g.\ \texttt{dens = 2.CGS}).
+      When the initial conditions are not read
+      from an initial condition file, or when $r_{\rm planet}$ in the initial
+      condition file is set to 0, the particle radii are set using the mean
+      density.  It is not used when $r_{\rm planet}$ is set to a positive
+      value in the initial condition file.
+\pitem{dens\_ice} Mean density of particles beyond the snow line
+      $a_{\rm ice}$ (0; 0 means the same value as \texttt{dens};
+      e.g.\ \texttt{dens\_ice = 1.CGS} for $1~{\rm g\,cm^{-3}}$).
+      When set to a positive value and the initial conditions are generated
+      internally (\texttt{makeInit}), particles with semi-major axes
+      $a \ge a_{\rm ice}$ receive this bulk density instead of
+      \texttt{dens}, so equal-mass planetesimals have different sizes
+      across the snow line.
+      When two bodies of different bulk densities collide, the merged
+      remnant and the fragments take the mass-weighted mixture density
+      $\rho = (m_1+m_2)/(m_1/\rho_1 + m_2/\rho_2)$ (i.e.\ volumes are
+      additive), evaluated from the masses and radii of the colliding pair.
+      This parameter is newly added in GPLUM-GPU.
+\pitem{eps} Gravitational softening parameter $\epsilon$ (0.0).
+\pitem{r\_cut\_max, r\_cut\_min} Maximum value $r_{\rm cut,max}$ and minimum
+      value $r_{\rm cut,min}$ of the cut-off radii (0.0, 0.0).
+\pitem{p\_cut} Power-law index $p_{\rm cut}$ of the cut-off radius with
+      respect to the orbital semi-major axis (0.0).
+\pitem{R\_cut0, R\_cut1} Parameters $\tilde{R}_{{\rm cut},0}$,
+      $\tilde{R}_{{\rm cut},1}$ which determine the cut-off radii of
+      particles (2.0, 8.0).
+\pitem{R\_search0, R\_search1} Parameters $\tilde{R}_{{\rm search},0}$,
+      $\tilde{R}_{{\rm search},1}$ which determine the search radii of
+      particles (1.0, 4.0).  $\tilde{R}_{{\rm search},0}\ge1$ is required.
+\pitem{R\_search2, R\_search3} Parameters $\tilde{R}_{{\rm search},2}$,
+      $\tilde{R}_{{\rm search},3}$ which determine the search radii of
+      particles (1.0, 4.0).  $\tilde{R}_{{\rm search},2}\ge1$ is required.
+\end{paramlist}
+
+The outer cut-off radius $r_{{\rm out},i}$ of particle $i$ is set, when
+$r_{\rm cut,max}>0$, as
+\begin{equation}
+r_{{\rm out},i} =
+\begin{cases}
+r_{\rm cut,max} & (r_{\rm cut,max} \le r^{*}_{{\rm out},i}) \\
+r^{*}_{{\rm out},i} & (r_{\rm cut,min} \le r^{*}_{{\rm out},i} < r_{\rm cut,max}) \\
+r_{\rm cut,min} & (r^{*}_{{\rm out},i} < r_{\rm cut,min}),
+\end{cases}
+\label{eq:rout-minmax}
+\end{equation}
+and, when $r_{\rm cut,max}=0$, as
+\begin{equation}
+r_{{\rm out},i} = \max(r^{*}_{{\rm out},i},\; r_{\rm cut,min}).
+\label{eq:rout-min}
+\end{equation}
+Here $r^{*}_{{\rm out},i}$ is given by
+\begin{align}
+r^{*}_{{\rm out},i} &= \max\left(
+\tilde{R}_{{\rm cut},0}\left(\frac{a_{i}}{1~{\rm AU}}\right)^{-p_{\rm cut}}
+r_{{\rm Hill},i},\;
+\tilde{R}_{{\rm cut},1}\,v_{{\rm ran},i}\,\Delta t_{\rm tree}\right),
+\label{eq:routstar}\\
+r_{{\rm Hill},i} &= \left(\frac{m_{i}}{3M_{\odot}}\right)^{1/3} a_{i},
+\label{eq:rhill}
+\end{align}
+where $m_i$, $a_i$ are the mass and the orbital semi-major axis of particle
+$i$, and $v_{{\rm ran},i}$ is the average of the random velocities of the
+particles around particle $i$.
+When the orbital eccentricity of a particle is larger than 0.6, the distance
+from the central star is used instead of $a_i$.
+
+The outer cut-off radius $r_{{\rm out},ij}$ for the interaction between
+particles $i$ and $j$ is set, in the case of the shared cut-off radius, as
+\begin{equation}
+r_{{\rm out},ij} = \max_{k}(r_{{\rm out},k}),
+\label{eq:rout-shared}
+\end{equation}
+and, in the case of individual cut-off radii, as
+\begin{equation}
+r_{{\rm out},ij} = \max(r_{{\rm out},i},\; r_{{\rm out},j}).
+\label{eq:rout-individual}
+\end{equation}
+
+The search radius $r_{{\rm search},i}$ of particle $i$ is set as
+\begin{equation}
+r_{{\rm search},i} = \tilde{R}_{{\rm search},0}\, r_{{\rm out},i}
++ \tilde{R}_{{\rm search},1}\, v_{{\rm ran},i}\,\Delta t_{\rm tree}.
+\label{eq:rsearch}
+\end{equation}
+The search radius $r_{{\rm search},ij}$ for the interaction between particles
+$i$ and $j$ is set from $r_{{\rm search},i}$ in the same way as
+Eqs.~(\ref{eq:rout-shared}), (\ref{eq:rout-individual}).
+After neighbor particles are searched using the search radii of
+Eq.~(\ref{eq:rsearch}), the particles $j$ that satisfy
+\begin{equation}
+\tilde{R}_{{\rm search},2}\, r_{{\rm out},ij} <
+|\boldsymbol{r}_{ij}+\boldsymbol{v}_{ij}t_{\rm min}|,
+\label{eq:research}
+\end{equation}
+\begin{equation}
+t_{\rm min} =
+\begin{cases}
+0 & \left(-\dfrac{\boldsymbol{r}_{ij}\cdot\boldsymbol{v}_{ij}}{v_{ij}^{2}} < 0\right) \\[2ex]
+-\dfrac{\boldsymbol{r}_{ij}\cdot\boldsymbol{v}_{ij}}{v_{ij}^{2}}
+& \left(0 \le -\dfrac{\boldsymbol{r}_{ij}\cdot\boldsymbol{v}_{ij}}{v_{ij}^{2}} < \Delta t\right) \\[2ex]
+\Delta t & \left(\Delta t \le -\dfrac{\boldsymbol{r}_{ij}\cdot\boldsymbol{v}_{ij}}{v_{ij}^{2}}\right),
+\end{cases}
+\label{eq:tmin}
+\end{equation}
+and also
+\begin{equation}
+v_{ij} \ge \tilde{R}_{{\rm search},3}\, a_{ij}\,\frac{\Delta t}{2}
+\label{eq:vij}
+\end{equation}
+are removed from the neighbor list of particle $i$.
+Here $\boldsymbol{r}_{ij}$, $\boldsymbol{v}_{ij}$, $\boldsymbol{a}_{ij}$ are
+the relative position, relative velocity, and relative acceleration of
+particle $i$ with respect to particle $j$.
+
+The random velocity $v_{{\rm ran}}$ of a particle is, by default, set as the
+average of $v^{*}_{{\rm ran}}$ over the particles whose distances from the
+central star are close to that of particle $i$, based on
+\begin{equation}
+v^{*}_{{\rm ran},j} = |\boldsymbol{v}_{j}-\boldsymbol{v}_{{\rm Kep},j}|,
+\label{eq:vran}
+\end{equation}
+where $\boldsymbol{v}_{{\rm Kep},j}$ is the Kepler velocity at the position
+of particle $j$.
+When the compile option \texttt{isotropic} is set to \texttt{yes},
+\begin{equation}
+v^{*}_{{\rm ran},j} =
+\sqrt{\langle|\boldsymbol{v}_{j}|^{2}\rangle-|\langle\boldsymbol{v}\rangle|^{2}}
+\label{eq:vran-iso}
+\end{equation}
+is used instead of Eq.~(\ref{eq:vran}).
+
+\begin{paramlist}
+\pitem{gamma} Ratio of the inner cut-off radius to the outer cut-off radius
+      of particles, $\gamma=r_{\rm in}/r_{\rm out}$ (0.5).
+\pitem{r\_max} Outer boundary of the ring region $r_{\rm max}$ (40).  When
+      the distance between a particle and the central star becomes larger
+      than this distance, the particle is removed.
+\pitem{r\_min} Inner boundary of the ring region $r_{\rm min}$ (0.1).  When
+      the distance between a particle and the central star becomes smaller
+      than this distance, the particle is removed.
+\end{paramlist}
+
+\subsection{Collision and fragmentation}
+
+\begin{paramlist}
+\pitem{f} Radius enhancement factor $f$ of particles (1.0).  When the initial
+      conditions are not read from an initial condition file, or when $f$ in
+      the initial condition file is set to 0, this enhancement factor is
+      used.
+\pitem{R\_merge} Parameter $\tilde{R}_{\rm merge}$ for the judgment of the
+      formation of a planetesimal binary (0.2).  It is not used unless
+      \texttt{-DMERGE\_BINARY} is enabled by the compile options.  When
+      \texttt{-DMERGE\_BINARY} is enabled, two particles $i$, $j$ are
+      replaced by a single particle when they satisfy
+      \begin{equation}
+      r_{ij} < \tilde{R}_{\rm merge}\, r_{{\rm Hill},ij}
+      \label{eq:merge}
+      \end{equation}
+      and the Jacobi energy of the two particles is negative.
+      $r_{{\rm Hill},ij}$ is the mutual Hill radius of particles $i$ and $j$.
+\end{paramlist}
+
+In addition, the parameters set in the \texttt{Collision} class defined in
+\texttt{collisionB.h} can also be read from the parameter file.
+For details, see Section~\ref{sec:collision-model}.
+
+%---------------------------------------------------------------
+\section{Output files}\label{sec:output}
+%---------------------------------------------------------------
+
+In the output directory, \texttt{snap$N$.dat}, \texttt{collision$N$.dat},
+\texttt{remove$N$.dat}, \texttt{snap\_tmp.dat}, \texttt{energy.dat}, and
+\texttt{param.dat} are written.
+$N$ is a six-digit integer starting from 0.
+(When \texttt{distributed\_io} is set to \texttt{yes}, the snapshot files and
+the file for re-calculation are written by each MPI process into its own
+file with the rank-number suffix \texttt{\_r}$XXXX$.)
+
+\subsection{\texttt{snap$N$.dat}}\label{sec:snap}
+
+The format of the snapshot file \texttt{snap$N$.dat} is as follows: the
+first line is a header, and the information of individual particles is given
+from the second line.
+In the header, the information of the system is written in the following
+order:
+\begin{gather*}
+t \quad n \quad {\rm ID}_{\rm MAX} \quad
+E_{\rm tot,init} \quad E_{\rm kin,init} \quad E_{\rm sun,init} \quad
+E_{\rm planet,init} \quad \Delta E_{\rm init} \\
+E_{\rm tot,now} \quad E_{\rm kin,now} \quad E_{\rm sun,now} \quad
+E_{\rm planet,now} \quad \Delta E_{\rm now}
+\end{gather*}
+$t$ is the time of the system, $n$ is the number of particles, and
+${\rm ID}_{\rm MAX}$ is the ID that will be assigned to the next newly created particle (one larger than the largest ID in use).
+$E_{\rm tot}$, $E_{\rm kin}$, $E_{\rm sun}$, $E_{\rm planet}$, $\Delta E$ are
+the total mechanical energy, the kinetic energy, the potential energy of the
+gravity of the central star, the potential energy of the interactions
+between particles, and the mechanical energy change due to collisions, gas
+drag, and particle removal, respectively; the subscripts init and now denote
+the values at the initial time and at time $t$.
+$E_{\rm tot} = E_{\rm kin} + E_{\rm sun} + E_{\rm planet}$, and theoretically
+$E_{\rm tot}-\Delta E$ is a conserved quantity.
+
+From the second line, the information of each particle is written in the
+following order:
+\begin{equation*}
+{\rm ID} \quad m \quad r_{\rm p} \quad f \quad x \quad y \quad z \quad
+v_{x} \quad v_{y} \quad v_{z} \quad n_{\rm neighbor} \quad {\rm flag}
+\end{equation*}
+ID is the particle ID; $m$, $r_{\rm p}$, $f$ are the mass, the radius, and
+the radius enhancement factor of the particle;
+$\boldsymbol{r}=(x,y,z)$ is the position of the particle;
+$\boldsymbol{v}=(v_x,v_y,v_z)$ is the velocity of the particle; and
+$n_{\rm neighbor}$ is the number of neighbor particles.
+flag is a flag representing the state of the particle: it is the decimal
+representation of a binary value whose 1's bit represents whether the
+particle is a super-particle combining a planetesimal binary.
+
+The initial condition file must also be described in the same format as the
+snapshot files.
+However, $n_{\rm neighbor}$ in the initial condition file is not used in the
+calculation.
+When the particle radii and the radius enhancement factors are calculated
+inside the program, set them to 0 in the initial condition file.
+When more than one particle has the same particle ID in the initial
+conditions, correct behavior is not guaranteed.
+
+When the parameter \texttt{Header} is 1, the information such as the
+energies is read from the header of the initial condition file and used.
+When the parameter \texttt{Header} is 0, the particle information is read
+from the first line.  In this case, $t=0$ and $\Delta E_{\rm init}=0.0$ are
+set, and the header information is calculated from the initial conditions.
+When you do not use the header information of an initial condition file,
+delete the header line of the file and read the initial conditions with
+\texttt{Header} set to 0.
+
+When new particles are created by collisional fragmentation etc.\ during the
+calculation, particle IDs are assigned sequentially from
+${\rm ID}_{\rm MAX}$.
+
+The particle information written to the snapshot files and read from the
+initial condition file can be changed by rewriting the
+\texttt{FPGrav::writeAscii} and \texttt{FPGrav::readAscii} functions in
+\texttt{particle.h}, respectively.
+
+\subsection{\texttt{collision$N$.dat}}
+
+In \texttt{collision$N$.dat}, the information of the collisions that
+occurred between the time of \texttt{snap$(N-1)$.dat} and the time of
+\texttt{snap$N$.dat} is written, one line per collision, in the following
+order:
+\begin{gather*}
+t \quad {\rm ID}_{\rm imp} \quad {\rm ID}_{\rm tar} \quad n_{\rm frag} \quad
+{\rm ID}_{\rm frag} \quad m_{\rm imp} \quad m_{\rm tar} \quad m_{\rm frag} \\
+r_{{\rm imp},x} \quad r_{{\rm imp},y} \quad r_{{\rm imp},z} \quad
+r_{{\rm tar},x} \quad r_{{\rm tar},y} \quad r_{{\rm tar},z} \quad
+v_{{\rm imp},x} \quad v_{{\rm imp},y} \quad v_{{\rm imp},z} \quad
+v_{{\rm tar},x} \quad v_{{\rm tar},y} \quad v_{{\rm tar},z} \\
+{\rm flag} \quad |\Delta\boldsymbol{r}_{\rm g}|/|\boldsymbol{r}_{\rm g}| \quad
+|\Delta\boldsymbol{v}_{\rm g}|/|\boldsymbol{v}_{\rm g}|
+\end{gather*}
+$t$ is the time at which the collision occurred; ID and $m$ are the ID and
+the mass of a particle; the subscripts imp and tar denote the impactor
+particle and the target particle, respectively.
+Of the two colliding particles, the less massive one is called the impactor
+particle and the more massive one the target particle.
+$n_{\rm frag}$, ${\rm ID}_{\rm frag}$, $m_{\rm frag}$ are the number of
+fragment particles produced by the collision, the ID of the first fragment
+particle, and the total mass of the fragment particles; the IDs of the
+fragment particles produced by this collision run from ${\rm ID}_{\rm frag}$
+to ${\rm ID}_{\rm frag}+n_{\rm frag}-1$.
+$\boldsymbol{r}_{\rm imp}=(r_{{\rm imp},x},r_{{\rm imp},y},r_{{\rm imp},z})$,
+$\boldsymbol{r}_{\rm tar}=(r_{{\rm tar},x},r_{{\rm tar},y},r_{{\rm tar},z})$
+are the positions of the impactor and target particles before the collision,
+and
+$\boldsymbol{v}_{\rm imp}=(v_{{\rm imp},x},v_{{\rm imp},y},v_{{\rm imp},z})$,
+$\boldsymbol{v}_{\rm tar}=(v_{{\rm tar},x},v_{{\rm tar},y},v_{{\rm tar},z})$
+are their velocities before the collision.
+flag is a flag representing the state of the collision: it is the decimal
+representation of a binary value whose 1's bit represents whether the
+impactor and target particles merge after the collision, whose 2's bit
+represents whether the two particles were combined into a super-particle
+representing a planetesimal binary (\texttt{merge\_binary} only), whose
+4's bit represents whether the impactor particle is a super-particle
+combining a planetesimal binary, and whose 8's bit represents whether the
+target particle is a super-particle combining a planetesimal binary.
+$\boldsymbol{r}_{\rm g}$, $\boldsymbol{v}_{\rm g}$ are the center-of-mass
+position and velocity of the system of the impactor, target, and fragment
+particles, and $\Delta\boldsymbol{r}_{\rm g}$,
+$\Delta\boldsymbol{v}_{\rm g}$ are their differences between before and
+after the collision.
+
+The information written to \texttt{collision.dat} can be changed by
+rewriting the \texttt{Collision0::write2File} function in
+\texttt{collisionA.h}, or by overriding \texttt{write2File} in the
+\texttt{Collision} class in \texttt{collisionB.h}.
+The records of a step are gathered on rank~0 and written by a background
+thread (\texttt{src/async\_writer.h}), so that the formatting and the
+file I/O of up to $10^5$ collisions per step no longer delay the other
+processes; the content and the order of the file are the same as with
+synchronous output, and the queue is flushed at the end of the run.
+The thread inherits the CPU set of the master thread (with
+\texttt{OMP\_PROC\_BIND} that is a single core, shared with the thread that
+issues all MPI calls of rank~0).  With the environment variable
+\texttt{GPLUM\_WRITER\_BIND=1} it is instead bound, on Linux, to the other
+cores of the process; this is opt-in because the one large run made with it
+was slower than the runs without it and the cause could not be established.
+The core set in use is printed once, at the first write.
+For how to change the collision model, see
+Section~\ref{sec:collision-model}.
+
+\subsection{\texttt{remove$N$.dat}}
+
+In \texttt{remove$N$.dat}, the information of the particles removed between
+the time of \texttt{snap$(N-1)$.dat} and the time of \texttt{snap$N$.dat} is
+written in the following order:
+\begin{equation*}
+t \quad {\rm ID} \quad m \quad x \quad y \quad z \quad
+v_{x} \quad v_{y} \quad v_{z}
+\end{equation*}
+$t$ is the time at which the particle was removed, ID is the particle ID,
+$m$ is the mass of the particle, $\boldsymbol{r}_i=(x,y,z)$ is the position
+of the particle, and $\boldsymbol{v}_i=(v_x,v_y,v_z)$ is the velocity of the
+particle.
+
+\subsection{\texttt{energy.dat}}\label{sec:energy}
+
+In \texttt{energy.dat}, the information of the system is written every time
+a snapshot file is written, in the following order:
+\begin{equation*}
+t \quad n \quad E_{\rm tot,now} \quad
+(E_{\rm tot,now}-E_{\rm tot,init}-\Delta E_{\rm now})/E_{\rm tot,init} \quad
+n_{\rm largestcluster} \quad n_{\rm cluster} \quad n_{\rm isoparticle}
+\end{equation*}
+$n_{\rm largestcluster}$, $n_{\rm cluster}$, $n_{\rm isoparticle}$ are the
+number of particles in the largest cluster, the number of clusters, and the
+number of particles without neighbor particles, in the last step.
+
+When \texttt{output\_detail} is set to \texttt{yes} in the Makefile, the
+maximum mass, the mean mass, and the mean number of neighbor particles are
+also written after them.
+
+\subsection{\texttt{snap\_tmp.dat}}
+
+In \texttt{snap\_tmp.dat}, the particle information used for re-calculation
+is written in binary format.
+Because the file is a raw dump of the particle structure, it can be read
+back only by a binary built with the same options (in particular the same
+\texttt{ngb\_list\_max} in GPU builds); after changing such options,
+restart from an ASCII snapshot instead.
+
+\subsection{\texttt{param.dat}}
+
+In \texttt{param.dat}, the parameters that have been set are written.
+Every time the calculation is restarted, the parameters set in that
+calculation are appended.
+%---------------------------------------------------------------
+\section{Changing the collisional merging/fragmentation model}
+\label{sec:collision-model}
+%---------------------------------------------------------------
+
+The collisional merging/fragmentation model can be set in the
+\texttt{Collision} class in \texttt{collisionB.h}.
+The \texttt{Collision} class inherits the \texttt{Collision0} class in
+\texttt{collisionA.h}.
+At present, \texttt{collisionB.h} contains, as samples, \texttt{Collision}
+classes corresponding to the perfect accretion model and the collisional
+fragmentation models of Kominami et al.\ (in prep.)\ and Chambers (2013).
+
+Set the following member functions in the \texttt{Collision} class.
+Basically, the collisional merging/fragmentation model is changed by
+modifying these member functions or writing new ones.
+
+\subsection{\texttt{Collision::collisionOutcome}}
+
+\begin{center}
+\begin{tabular}{|p{0.9\textwidth}|}
+\hline
+\texttt{template <class Tp>}\newline
+\texttt{PS::S32 Collision::collisionOutcome(std::vector<Tp> \& pfrag)} \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{description}
+\item[Argument]~\\
+      \texttt{pfrag}: output.  Type \texttt{std::vector<Tp>}.  List of the
+      fragment particles produced by the collision.  \texttt{Tp} is assumed
+      to be the \texttt{FPHard} class in \texttt{particle.h}.
+\item[Return value]~\\
+      Type \texttt{PS::S32}.  Number of the fragment particles produced by
+      the collision.
+\item[Function]~\\
+      Sets the values of the member variables (output) using the values of
+      the member variables (input) below.  The variables marked with $*$ are
+      member variables which are set automatically even if you do not set
+      them.
+\begin{itemize}
+\item Member variables (input)
+
+      \texttt{pos\_imp}: type \texttt{PS::F64vec}.  Position of the impactor
+      particle just before the collision.
+
+      \texttt{pos\_tar}: type \texttt{PS::F64vec}.  Position of the target
+      particle just before the collision.
+
+      \texttt{pos\_g}: type \texttt{PS::F64vec}.  Center-of-mass position of
+      the impactor and target particles just before the collision.
+
+      \texttt{vel\_imp}: type \texttt{PS::F64vec}.  Velocity of the impactor
+      particle just before the collision.
+
+      \texttt{vel\_tar}: type \texttt{PS::F64vec}.  Velocity of the target
+      particle just before the collision.
+
+      \texttt{vel\_g}: type \texttt{PS::F64vec}.  Center-of-mass velocity of
+      the impactor and target particles just before the collision.
+
+      \texttt{mass\_imp}: type \texttt{PS::F64}.  Mass of the impactor
+      particle just before the collision.
+
+      \texttt{mass\_tar}: type \texttt{PS::F64}.  Mass of the target
+      particle just before the collision.
+
+      \texttt{col\_angle}: type \texttt{PS::F64}.  Collision angle.
+
+      \texttt{r\_planet\_imp}: type \texttt{PS::F64}.  Radius of the
+      impactor particle just before the collision.
+
+      \texttt{r\_planet\_tar}: type \texttt{PS::F64}.  Radius of the target
+      particle just before the collision.
+
+      \texttt{f\_imp}: type \texttt{PS::F64}.  Radius enhancement factor of
+      the impactor particle just before the collision.
+
+      \texttt{f\_tar}: type \texttt{PS::F64}.  Radius enhancement factor of
+      the target particle just before the collision.
+
+      \texttt{imp\_is\_binary}: type \texttt{bool}.  Whether the impactor is
+      a super-particle combining a planetesimal binary just before the
+      collision.  It is not defined unless \texttt{-DMERGE\_BINARY} is
+      enabled by the compile options.
+
+\item Member variables (output)
+
+      \texttt{pos\_imp\_new}: type \texttt{PS::F64vec}.  Position of the
+      impactor particle just after the collision.
+
+      \texttt{pos\_tar\_new}: type \texttt{PS::F64vec}.  Position of the
+      target particle just after the collision.
+
+      \texttt{vel\_imp\_new}: type \texttt{PS::F64vec}.  Velocity of the
+      impactor particle just after the collision.
+
+      \texttt{vel\_tar\_new}: type \texttt{PS::F64vec}.  Velocity of the
+      target particle just after the collision.
+
+      \texttt{mass\_frag}: type \texttt{PS::F64}.  Total mass of the
+      fragment particles.
+
+      \texttt{n\_frag}: type \texttt{PS::S32}.  Number of the fragment
+      particles.
+
+      \texttt{flag\_merge}: type \texttt{PS::S32}.  Set 1 when the impactor
+      and target particles merge after the collision, and 0 for a
+      hit-and-run collision without merging.  The value 2 is reserved for
+      the formation of a planetesimal binary (\texttt{merge\_binary}); do
+      not set other values.
+
+      \texttt{r\_planet\_imp\_new}$^{*}$: type \texttt{PS::F64}.  Radius of
+      the impactor particle just after the collision.  If it is not set, the
+      radius is set from the new mass using the mass-weighted mixture density
+      of the colliding pair (see \texttt{dens\_ice} in Section~\ref{sec:gravity}).
+
+      \texttt{r\_planet\_tar\_new}$^{*}$: type \texttt{PS::F64}.  Radius of
+      the target particle just after the collision.  If it is not set, the
+      radius is set from the new mass using the mass-weighted mixture density
+      of the colliding pair.
+
+      \texttt{f\_imp\_new}$^{*}$: type \texttt{PS::F64}.  Radius enhancement
+      factor of the impactor particle just after the collision.  If it is
+      not set, the value just before the collision is substituted.
+
+      \texttt{f\_tar\_new}$^{*}$: type \texttt{PS::F64}.  Radius enhancement
+      factor of the target particle just after the collision.  If it is not
+      set, the value just before the collision is substituted.
+
+      \texttt{imp\_will\_be\_binary}$^{*}$: type \texttt{bool}.  Whether the
+      impactor is a super-particle combining a planetesimal binary just
+      after the collision.  It is not defined unless \texttt{merge\_binary}
+      is set to \texttt{yes}.  If it is not set, the value just before the
+      collision is substituted.
+
+      \texttt{tar\_will\_be\_binary}$^{*}$: type \texttt{bool}.  Whether the
+      target is a super-particle combining a planetesimal binary just after
+      the collision.  It is not defined unless \texttt{merge\_binary} is set
+      to \texttt{yes}.  If it is not set, the value just before the
+      collision is substituted.
+\end{itemize}
+
+      In addition, make the list of the produced fragment particles as type
+      \texttt{std::vector<Tp>} and substitute it into the argument
+      \texttt{pfrag}.
+      If the radius of a fragment particle is not set, it is calculated from
+      its mass and the mean particle density set in the parameter file, and
+      if the radius enhancement factor is not set, the radius enhancement
+      factor of the impactor particle is substituted.
+      When no fragment particle is produced, set \texttt{mass\_frag} and
+      \texttt{n\_frag} to 0 and make the size of \texttt{pfrag} 0.
+
+      When the impactor and target particles do not merge (flag $=0$), all
+      fragments are treated as produced from the impactor particle.
+      When the impactor and target particles merge (flag $=1$),
+      \texttt{pos\_imp\_new} and \texttt{pos\_tar\_new}, and
+      \texttt{vel\_imp\_new} and \texttt{vel\_tar\_new}, must be equal.
+      When the impactor and target particles merge, the impactor particle
+      disappears, so the values of \texttt{r\_planet\_imp\_new},
+      \texttt{f\_imp\_new}, and \texttt{imp\_will\_be\_binary} are not used
+      afterwards.
+
+      The function returns the number of fragment particles
+      \texttt{n\_frag}.
+\end{description}
+
+In addition, when parameters need to be set in the \texttt{Collision} class,
+set the following member functions as necessary.
+
+\subsection{\texttt{Collision::readParameter}}
+
+\begin{center}
+\begin{tabular}{|p{0.9\textwidth}|}
+\hline
+\texttt{static void readParameter(std::string name, std::string value)} \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{description}
+\item[Arguments]~\\
+      \texttt{name}: input.  Type \texttt{std::string}.  Name of a parameter
+      variable.\\
+      \texttt{value}: input.  Type \texttt{std::string}.  Value of the
+      parameter variable read as a character string.
+\item[Return value]~\\ None.
+\item[Function]~\\
+      Receives the name and the value of a parameter variable read from the
+      parameter file, and sets the values of member variables.
+\end{description}
+
+\subsection{\texttt{Collision::showParameter}}
+
+\begin{center}
+\begin{tabular}{|p{0.9\textwidth}|}
+\hline
+\texttt{static void showParameter(std::ostream \& fout = std::cout)} \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{description}
+\item[Arguments]~\\ None.
+\item[Return value]~\\ None.
+\item[Function]~\\ Outputs the values of the parameters.
+\end{description}
+
+%---------------------------------------------------------------
+\section{License}
+%---------------------------------------------------------------
+
+GPLUM-GPU is distributed under the MIT license.
+When you publish results obtained using GPLUM-GPU, please cite the following
+papers:
+
+\begin{enumerate}
+\item Jinno, T., Ishigaki, Y., Iwakura, R., Saitoh, T. R., Funato, Y., Makino, J., in prep.
+      GPLUM-GPU: A high-performance GPU-accelerated $N$-body simulation code
+      for planet formation with a particle--particle particle--tree scheme.
+      Publications of the Astronomical Society of Japan.
+\item Ishigaki, Y., Kominami, J., Makino, J., Fujimoto, M., Iwasawa, M.,
+      2021.  Particle--particle Particle--tree Code for Planetary System
+      Formation with Individual Cut-off Method: GPLUM.  Publications of the
+      Astronomical Society of Japan, 73 (3), 660--676.
+      \url{https://doi.org/10.1093/pasj/psab028}
+\item Iwasawa, M., Tanikawa, A., Hosono, N., Nitadori, K., Muranushi, T.,
+      Makino, J., 2016.  Implementation and performance of FDPS: A framework
+      for developing parallel particle simulation codes.  Publications of
+      the Astronomical Society of Japan, 68 (4), 54.
+      \url{https://doi.org/10.1093/pasj/psw053}
+\end{enumerate}
+
+Copyright 2020 Yota Ishigaki, Junko Kominami, Junichiro Makino, Masaki
+Fujimoto, Masaki Iwasawa
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the ``Software''), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+%---------------------------------------------------------------
+\section{Known issues}
+%---------------------------------------------------------------
+
+If you have any questions or find any bugs, please contact the
+developers (\href{mailto:gplumgpu@gmail.com}{gplumgpu@gmail.com}).
+
+\end{document}
