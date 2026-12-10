@@ -672,7 +672,7 @@ int main(int argc, char *argv[])
         assert( n_loc - (PS::S32)dead_list.size() == system_hard.getNumberOfParticleLocal()-system_hard.getNumberOfFragmentLocal()
                 +system_ex.getNumberOfParticleSend()-system_ex.getNumberOfParticleRecv() );
             
-        const bool with_stats = isSnapStep( (istep+1) * FP_t::dt_tree );
+        const bool with_stats = isSnapStep( (istep) * FP_t::dt_tree );
         PS::F64 edisp_hard_glb = 0., edisp_d_hard_glb = 0.;
 #ifdef CALC_WTIME
         const PS::F64 t_hard_red0 = PS::GetWtime();
@@ -798,7 +798,7 @@ int main(int argc, char *argv[])
         ///////////////
         const bool reset_now = ( istep % param.reset_step == param.reset_step-1 );
 
-        const PS::F64 time_next = (istep+1) * FP_t::dt_tree;
+        const PS::F64 time_next = (istep) * FP_t::dt_tree;
         const bool output_now = isSnapStep(time_next) || isSnapTmpStep(time_next) || isEndStep(time_next);
 #ifdef REUSE_INTERACTION_LIST
         const bool reuse_candidate = ( n_col > 0 ) && ( n_frag == 0 ) && !reset_now && !output_now;
@@ -939,8 +939,8 @@ int main(int argc, char *argv[])
         ////////////////
         /*   Output   */
         ////////////////
-        istep ++;
         time_sys = istep * FP_t::dt_tree;
+        istep ++;
 
         PS::F64 de =  e_now.calcEnergyError(e_init);
         PS::F64 de_tmp = sqrt(de*de);
