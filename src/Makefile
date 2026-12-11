@@ -28,6 +28,7 @@ CC = g++ -std=c++17
 #########################
 ###   Other Options   ###
 #########################
+#use_KS = yes
 individual_cutoff = yes
 quadrupole = yes
 #gpu_use_double = yes
@@ -150,6 +151,14 @@ GPU_HEADERS = force_gpu_cuda.hpp cuda_pointer.h particle.h cutfunc.h
 endif
 
 
+ifeq ($(use_KS),yes)
+CFLAGS := $(filter-out -ffast-math -Ofast,$(CFLAGS))
+CFLAGS += -DKS_INTEGRATION -fno-fast-math
+ifeq ($(ks_solar_only),yes)
+CFLAGS += -DKS_SOLAR_ONLY
+endif
+endif
+
 ifeq ($(individual_cutoff),yes)
 CFLAGS += -DUSE_INDIVIDUAL_CUTOFF
 endif
@@ -240,6 +249,7 @@ endif
 ifeq ($(use_PIKG),yes)
 CFLAGS += -DUSE_PIKG
 endif
+
 CFLAGS += -DMONAR
 CFLAGS += -g
 

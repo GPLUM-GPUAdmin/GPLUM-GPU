@@ -200,9 +200,9 @@ void calcStarJerk(Tpsys & pi)
     pi.jerk_s =  mj_rij3 * (dv - 3.*alpha * dr);
 }
 
-template <class Tp, class Tpsys>
-void calcGravity(Tp & pi,
-                 Tpsys & pp)
+template <class Tp, class Tpsys, class Observer>
+void calcGravityObserved(Tp & pi,
+                 Tpsys & pp, Observer observe)
 {
     const PS::F64 eps2  = FP_t::eps2;
     
@@ -225,6 +225,7 @@ void calcGravity(Tp & pi,
             PS::F64vec dr  = xj - xi;
             PS::F64 dr2 = dr * dr;
             assert( dr2 != 0.0 );
+            observe(j,dr2);
             dr2 += eps2;
         
             PS::F64vec vj   = pp[j].vel;
@@ -274,6 +275,11 @@ void calcGravity(Tp & pi,
         (void)jerk_l;
     }
 #endif
+}
+
+template <class Tp, class Tpsys>
+void calcGravity(Tp& pi,Tpsys& pp) {
+    calcGravityObserved(pi,pp,[](PS::S32,PS::F64){});
 }
 
 template <class Tp, class Tpsys>

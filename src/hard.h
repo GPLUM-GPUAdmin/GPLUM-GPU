@@ -844,9 +844,17 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         PS::F64 edisp_tmp   = 0.;
         PS::F64 edisp_d_tmp = 0.;
         std::vector<Collision> collision_list_tmp;
+#ifdef KS_INTEGRATION
+        BinaryNeighborCache binary_neighbors;
+        binary_neighbors.defer(pp, list_multi[i], NList);
+#endif
         const PS::F64 t_cl0 = PS::GetWtime();
         timeIntegrate_multi_omp(ptcl_multi[i], 0., FP_t::dt_tree,
-                                n_col_tmp, n_frag_tmp, edisp_tmp, edisp_d_tmp, collision_list_tmp);
+                                n_col_tmp, n_frag_tmp, edisp_tmp, edisp_d_tmp, collision_list_tmp
+#ifdef KS_INTEGRATION
+                                , &binary_neighbors
+#endif
+                                );
         noteClusterTime(PS::GetWtime() - t_cl0, n_p, n_col_tmp);
         if ( n_col_tmp > 0 ){
             n_col  += n_col_tmp;

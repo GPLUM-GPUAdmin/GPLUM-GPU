@@ -1,0 +1,7 @@
+/src/gplum.out
+/src/*.dSYM/
+/src/*.o
+/src/*.d
+/src/.build_flags*
+/src/.gpu_build_flags*
+/tests/results/

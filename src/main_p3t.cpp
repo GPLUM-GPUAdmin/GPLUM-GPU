@@ -459,6 +459,10 @@ int main(int argc, char *argv[])
     //////////////////
     /*  File Open   */
     //////////////////
+#ifdef KS_INTEGRATION
+    BinaryProfileOutput binary_profile_output(dir_name, PS::Comm::getRank(),
+                                             time_sys, FP_t::ks_profile);
+#endif
     std::ofstream fout_eng;
     AsyncRecordWriter<Collision> fout_col;   // collision records: written by a background thread on rank 0
     std::ofstream fout_rem;
@@ -965,6 +969,10 @@ int main(int argc, char *argv[])
             //PRC(ephi); PRC(ephi_s); PRL(ephi_d);
         }
                 
+#ifdef KS_INTEGRATION
+        if (FP_t::ks_profile && (isSnapStep(time_sys) || time_sys >= param.t_end))
+            binary_profile_output.write(time_sys);
+#endif
         if( isSnapStep(time_sys) ){
             outputStep(system_grav, time_sys, e_init, e_now, de,
                        n_col_tot, n_frag_tot, dir_name, isnap, id_next, fout_eng,
@@ -1019,6 +1027,9 @@ int main(int argc, char *argv[])
         wtime.showTime(dir_name, wtime_start_program, de_max, dinfo, system_grav, tree_grav);
     }
     
+#ifdef KS_INTEGRATION
+    if (FP_t::ks_profile) binary_profile_output.write(time_sys);
+#endif
     PS::Finalize();
     return 0;
 }
