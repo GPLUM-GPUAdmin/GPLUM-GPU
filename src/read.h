@@ -268,6 +268,16 @@ PS::S32 Parameter::checkParameter()
                          + ", ny = " + std::to_string(ny) + ").");
             return 1;
         }
+#ifdef KS_INTEGRATION
+        // KS is used only with zero softning, eps = 0
+        if ( FP_t::eps2 != 0. ){
+            std::ostringstream eps_str;
+            eps_str << std::sqrt(FP_t::eps2);
+            errorMessage("KS regularization requires eps = 0",
+                         "(eps = " + eps_str.str() + ").");
+            return 1;
+        }
+#endif
     }
         
     return 0;
