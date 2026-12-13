@@ -66,8 +66,9 @@ The main build options defined in `src/Makefile` are listed below:
 - `quadrupole` (default: `yes`): Include quadrupole moments when computing the gravitational force from distant tree cells. This gives more accurate results so we recommend keeping this enabled.
 - `polar_coordinate` (default: `yes`): Use polar coordinates instead of Cartesian coordinates for the domain decomposition and tree construction in FDPS. This suits disk or ring-shaped particle distributions.
 - `gas_drag` (default: `no`): Switch for gas drag on particles in the disk
+- `use_KS` (default: `no`): Integrate close binaries with KS regularization scheme (Mikkola & Aarseth 1998, NewA, 3, 309). Enable this when long-lived binaries form in your simulations. This options is not supported with `test_particle`, `without_sun`, and `merge_binary`.
 - `collision` (default: `yes`): Enable collisions between particles. Every collision results in perfect accretion. To use a fragmentation model instead, set one of `Kominami`, `Chambers` or `Shibata` to `yes` (Ishigaki et al. 2021, PASJ, 73, 660; Chambers 2013, Icarus, 224, 43; Shibata et al. 2021, ApJ, 921, 163).
-- `merge_binary` (default: `no`): If a binary is formed in the disk, merge two particles.
+- `merge_binary` (default: `no`): If a binary is formed in the disk, merge two particles. This assumption is physically incorrect, but it accelarates the computational speed. If you want to use KS scheme (`use_KS=yes`), this option must to be `no`.
 
 ## Quick test
 
