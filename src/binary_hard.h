@@ -491,18 +491,12 @@ inline BinaryFailure screenBinaryPairGeometry(const Particle1& a, const Particle
 }
 
 // Check whether short Hermite steps make a KS attemps worthwhile
-#ifndef BINARY_MIN_HERMITE_STEPS
-#define BINARY_MIN_HERMITE_STEPS 32
-#endif
+constexpr int BINARY_MIN_HERMITE_STEPS = 32;
 template<class Particles>
 inline bool binaryHardMaySaveWork(Particles& input, const PS::F64 remaining,
     std::vector<std::size_t>* seeds = nullptr)
 {
     if (seeds) seeds->clear();
-    if (BINARY_MIN_HERMITE_STEPS <= 0) {
-        if (seeds) for (std::size_t i=0;i<input.size();++i) seeds->push_back(i);
-        return true;
-    }
     if (!(remaining > 0)) return false;
     const PS::F64 limit = remaining/BINARY_MIN_HERMITE_STEPS;
     for (std::size_t i = 0; i < input.size(); ++i) {
