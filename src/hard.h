@@ -641,11 +641,7 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
             }
 
             // Make Neighbor List
-#ifdef TEST_PTCL
-            for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map, ptcl_multi[i]);
-#else
             for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map);
-#endif
 
             PS::S32 n_col_tmp  = 0;
             PS::S32 n_frag_tmp = 0;
@@ -831,13 +827,8 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
         }
 
         // Make Neighbor List
-        //#ifdef TEST_PTCL
-        //#pragma omp parallel for
-        //for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map, ptcl_multi[i]);
-        //#else
         //#pragma omp parallel for
         //for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map);
-        //#endif
         
         PS::S32 n_col_tmp  = 0;
         PS::S32 n_frag_tmp = 0;
@@ -995,11 +986,7 @@ inline PS::S32 HardSystem::timeIntegrate(Tpsys & pp,
 	//PS::S32 i = small_cluster.at(ii);
 	//PS::S32 n_p = list_multi.at(i).size();
 	// Make Neighbor List
-    //#ifdef TEST_PTCL
-	//for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map[ii], ptcl_multi[i]);
-    //#else
 	//for ( PS::S32 j=0; j<n_p; j++ ) ptcl_multi[i][j].makeHardList(id_map[ii]);
-    //#endif
     //}
     auto time3 = PS::GetWtime();
 #pragma omp parallel for reduction(+:n_ptcl_loc) schedule (dynamic,2)

@@ -39,7 +39,6 @@ polar_coordinate = yes
 #type_I_migration = yes
 #integrate_6th = yes
 #absorb_particle = yes
-#test_particle = yes
 #use_KS = yes
 
 collision = yes
@@ -158,8 +157,7 @@ ifeq ($(use_KS),yes)
 ifneq ($(MAKECMDGOALS),clean)
 KS_UNSUPPORTED := $(strip \
   $(if $(filter yes,$(without_sun)),without_sun) \
-  $(if $(filter yes,$(merge_binary)),merge_binary) \
-  $(if $(filter yes,$(test_particle)),test_particle))
+  $(if $(filter yes,$(merge_binary)),merge_binary))
 ifneq ($(KS_UNSUPPORTED),)
 $(error use_KS=yes cannot be combined with: $(KS_UNSUPPORTED))
 endif
@@ -192,9 +190,6 @@ CFLAGS += -DINTEGRATE_6TH_SUN
 endif
 ifeq ($(absorb_particle),yes)
 CFLAGS += -DABSORB_PTCL
-endif
-ifeq ($(test_particle),yes)
-CFLAGS += -DTEST_PTCL
 endif
 
 ifeq ($(collision),yes)

@@ -388,7 +388,6 @@ void showCompileOption(std::ostream & fout)
     show("type_I_migration",            GPLUM_IS_DEFINED(TYPE_I_MIGRATION));
     show("integrate_6th",               GPLUM_IS_DEFINED(INTEGRATE_6TH_SUN));
     show("absorb_particle",             GPLUM_IS_DEFINED(ABSORB_PTCL));
-    show("test_particle",               GPLUM_IS_DEFINED(TEST_PTCL));
     show("use_KS",                      GPLUM_IS_DEFINED(KS_INTEGRATION));
 
     show("collision",                   GPLUM_IS_DEFINED(COLLISION));

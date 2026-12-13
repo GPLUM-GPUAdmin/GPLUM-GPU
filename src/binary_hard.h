@@ -597,8 +597,8 @@ inline HardStepStatus integrateBinaryHardAttempt(Particles& input, const PS::F64
         }
         return HardStepStatus::ContinueHermite;
     };
-// option WIDHOUT_SUN, MERGE_BINARY, and TEST_PARTICLE is prohibited in the use_KS mode so far.
-#if defined(WITHOUT_SUN) || defined(MERGE_BINARY) || defined(TEST_PTCL)
+// option WITHOUT_SUN and MERGE_BINARY are prohibited in the use_KS mode so far.
+#if defined(WITHOUT_SUN) || defined(MERGE_BINARY)
     return fail(__LINE__, BinaryFailure::unsupported);
 #else
     if (!(end > begin) || FP_t::eps2 != 0 || !(FP_t::m_sun > 0)
