@@ -28,7 +28,6 @@ CC = g++ -std=c++17
 #########################
 ###   Other Options   ###
 #########################
-#use_KS = yes
 individual_cutoff = yes
 quadrupole = yes
 #gpu_use_double = yes
@@ -41,6 +40,7 @@ polar_coordinate = yes
 #integrate_6th = yes
 #absorb_particle = yes
 #test_particle = yes
+#use_KS = yes
 
 collision = yes
 #Kominami = yes
@@ -152,6 +152,17 @@ endif
 
 
 ifeq ($(use_KS),yes)
+# KS does not support these switches so far; stop instead of silently running Hermite only.
+# "make clean" is exempt.
+ifneq ($(MAKECMDGOALS),clean)
+KS_UNSUPPORTED := $(strip \
+  $(if $(filter yes,$(without_sun)),without_sun) \
+  $(if $(filter yes,$(merge_binary)),merge_binary) \
+  $(if $(filter yes,$(test_particle)),test_particle))
+ifneq ($(KS_UNSUPPORTED),)
+$(error use_KS=yes cannot be combined with: $(KS_UNSUPPORTED))
+endif
+endif
 CFLAGS := $(filter-out -ffast-math -Ofast,$(CFLAGS))
 CFLAGS += -DKS_INTEGRATION -fno-fast-math
 ifeq ($(ks_solar_only),yes)
