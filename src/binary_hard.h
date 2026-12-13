@@ -329,12 +329,6 @@ public:
     PS::F64 max_perturbation = FP_t::binary_max_perturbation;
     // Geometric opening criterion
     PS::F64 max_group_opening = 0.05;
-    // Bound binary--single encounters use resolved differential forces.
-#ifdef KS_LEGACY_SINGLE_OPENING
-    bool resolve_single_encounters = false;
-#else
-    bool resolve_single_encounters = true;
-#endif
     PS::F64 encounter_step_fraction = 0.125;
     bool stellar_tide_precheck = true;
     bool cheap_pair_screen = true;
@@ -686,8 +680,7 @@ inline HardStepStatus integrateBinaryHardAttempt(Particles& input, const PS::F64
         hermite_particle.vel = hermite_particle.first_weight*a.vel+hermite_particle.second_weight*b.vel;
         hermite_particle.time = begin;
         bool isolated = true;
-        const bool resolve_singles = parameters.resolve_single_encounters
-            && !parameters.solar_only && encounter_radius == 0;
+        const bool resolve_singles = !parameters.solar_only && encounter_radius == 0;
         // The other binary is a monopole in the KS perturbation callback.
         // Keep the opening condition for every pair of accepted binaries,
         // independently of the order in which candidates were considered.
@@ -839,7 +832,7 @@ inline HardStepStatus integrateBinaryHardAttempt(Particles& input, const PS::F64
                 predictHermiteParticle(hermite_particles[n], current, source_position[n], source_velocity[n]);
         }
         const auto resolveSinglePair = [&](std::size_t n, std::size_t m) {
-            if (!parameters.resolve_single_encounters || parameters.solar_only
+            if (parameters.solar_only
                 || hermite_particles[n].binary == hermite_particles[m].binary) return false;
             const auto b = hermite_particles[n].binary ? n : m;
             // Binary nodes occupy the prefix, in the same order as groups.
@@ -1002,7 +995,7 @@ inline HardStepStatus integrateBinaryHardAttempt(Particles& input, const PS::F64
                     } else if (!(energy < 0)) return reject_force(__LINE__, BinaryFailure::unbound, state.time > target);
                     const auto angular = calcCrossKSVector(x, v);
                     const PS::F64 ecc = std::sqrt(std::max(0., 1+2*energy*(angular*angular)/(hermite_particle.mass*hermite_particle.mass)));
-                    if (parameters.resolve_single_encounters && groups[g].encounter_radius == 0) {
+                    if (groups[g].encounter_radius == 0) {
                         const PS::F64 apo=-hermite_particle.mass/(2*energy)*(1+ecc);
                         const PS::F64 inner=FP_t::gamma*std::max(left.getROut(),right.getROut());
                         if (!(apo<inner)) return reject_force(__LINE__,BinaryFailure::force,state.time>target);
@@ -1095,7 +1088,7 @@ if (FP_t::ks_profile) {
             const auto perturbation=a[hermite_particle.first]-a[hermite_particle.second];
             const PS::F64 ratio=std::sqrt(perturbation*perturbation)*r*r/hermite_particle.mass;
             report.max_perturbation_seen=std::max(report.max_perturbation_seen,ratio);
-            if (parameters.resolve_single_encounters && !parameters.solar_only
+            if (!parameters.solar_only
                 && (!std::isfinite(ratio) || ratio>parameters.max_perturbation))
                 return fail(__LINE__,BinaryFailure::perturbation);
             if (groups[g].encounter_radius > 0) {
@@ -1103,7 +1096,7 @@ if (FP_t::ks_profile) {
             } else if (!(energy < 0)) return fail(__LINE__, BinaryFailure::unbound);
             const auto angular = calcCrossKSVector(x, v);
             const PS::F64 e2 = std::max(0., 1+2*energy*(angular*angular)/(hermite_particle.mass*hermite_particle.mass));
-            if (parameters.resolve_single_encounters && groups[g].encounter_radius == 0) {
+            if (groups[g].encounter_radius == 0) {
                 const PS::F64 apo=-hermite_particle.mass/(2*energy)*(1+std::sqrt(e2));
                 const PS::F64 inner=FP_t::gamma*std::max(physical[hermite_particle.first].getROut(),
                     physical[hermite_particle.second].getROut());
