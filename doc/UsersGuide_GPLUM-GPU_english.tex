@@ -306,6 +306,29 @@ Execute \texttt{make clean} before \texttt{make} whenever a setting of
       \texttt{integrate\_6th} to \texttt{yes} to integrate the interaction
       with the central star with the 6th-order Hermite scheme.
 
+\pitem{use\_KS} (no) By default, all particles in the hard part are integrated
+      with the Hermite scheme.  Set \texttt{use\_KS} to \texttt{yes} to
+      integrate close binaries with the Kustaanheimo--Stiefel (KS)
+      regularization scheme of Mikkola \& Aarseth (1998, New Astronomy, 3,
+      309).  Use this option when long-lived binaries form in the simulation.
+      A gravitationally bound pair is integrated with the KS scheme when its
+      separation is smaller than \texttt{binary\_hill\_factor} times its
+      mutual Hill radius and the perturbation from the other bodies relative
+      to the two-body force is smaller than
+      \texttt{binary\_max\_perturbation}.  All other particles, and a pair
+      that no longer satisfies these conditions, are integrated with the
+      Hermite scheme as usual.
+      \texttt{binary\_hill\_factor} (default 1) and
+      \texttt{binary\_max\_perturbation} (default 0.1) can be set in the
+      parameter file.  Set \texttt{ks\_profile} to 1 in the parameter file to
+      write statistics of the KS integration to
+      \texttt{binary\_profile\_rank*.csv} in the output directory.
+      These three parameters are read only when \texttt{use\_KS} is
+      \texttt{yes}.
+      This option requires \texttt{eps = 0} and cannot be used together with
+      \texttt{merge\_binary} or \texttt{without\_sun}.
+      This option is newly added in GPLUM-GPU.
+
 \pitem{collision} (yes) Collision judgment between particles is not performed
       by default of the original GPLUM.  Set \texttt{collision} to
       \texttt{yes} to perform collision judgment.
