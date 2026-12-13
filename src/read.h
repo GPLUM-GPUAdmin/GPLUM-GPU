@@ -343,11 +343,6 @@ PS::S32 checkParameter(Parameter & param)
 
 // Write the compile-time options (the settings of src/Makefile used to build
 // this executable) in the form "name = yes/no", one option per line.
-//
-// GPLUM_IS_DEFINED(X) is true when the macro X is defined (-DX on the compiler
-// command line).  It compares the name of X with its expansion: when X is
-// defined the expansion is its value (e.g. "1"), when it is not defined the
-// name is left as it is.
 #define GPLUM_STRINGIFY_(x) #x
 #define GPLUM_STRINGIFY(x) GPLUM_STRINGIFY_(x)
 #define GPLUM_IS_DEFINED(x) (std::string(#x) != std::string(GPLUM_STRINGIFY(x)))
