@@ -120,7 +120,7 @@ NVCC = $(CUDA_HOME)/bin/nvcc
 ## GPU architecture: H100/GH200 = 90, A100 = 80, V100 = 70
 gpu_arch = 90
 NVCC_FLAGS = -std=c++17 -O3 -arch=sm_$(gpu_arch) --compiler-options '-O3'
-CFLAGS += -DENABLE_GPU_CUDA -DMULTI_WALK_INDEX -I$(CUDA_HOME)/include
+CFLAGS += -DENABLE_GPU_CUDA -DMULTI_WALK_INDEX -DGPU_ARCH=$(gpu_arch) -I$(CUDA_HOME)/include
 CLIBS += -L$(CUDA_HOME)/lib64 -lcudart
 
 ifeq ($(gpu_use_double),yes)

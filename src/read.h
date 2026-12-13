@@ -341,6 +341,86 @@ PS::S32 checkParameter(Parameter & param)
     return i;
 }
 
+// Write the compile-time options (the settings of src/Makefile used to build
+// this executable) in the form "name = yes/no", one option per line.
+//
+// GPLUM_IS_DEFINED(X) is true when the macro X is defined (-DX on the compiler
+// command line).  It compares the name of X with its expansion: when X is
+// defined the expansion is its value (e.g. "1"), when it is not defined the
+// name is left as it is.
+#define GPLUM_STRINGIFY_(x) #x
+#define GPLUM_STRINGIFY(x) GPLUM_STRINGIFY_(x)
+#define GPLUM_IS_DEFINED(x) (std::string(#x) != std::string(GPLUM_STRINGIFY(x)))
+void showCompileOption(std::ostream & fout)
+{
+    const std::ios_base::fmtflags flags_org = fout.flags();
+    auto show = [&fout](const char * name, const bool on) {
+        fout << std::left << std::setw(28) << name << "= " << (on ? "yes" : "no") << std::endl;
+    };
+
+    fout << "Compile Options (src/Makefile):" << std::endl;
+
+    show("use_OpenMP",                  GPLUM_IS_DEFINED(PARTICLE_SIMULATOR_THREAD_PARALLEL));
+    show("use_MPI",                     GPLUM_IS_DEFINED(PARTICLE_SIMULATOR_MPI_PARALLEL));
+    show("use_gpu_cuda",                GPLUM_IS_DEFINED(ENABLE_GPU_CUDA));
+#ifdef ENABLE_GPU_CUDA
+#ifdef GPU_ARCH
+    fout << std::left << std::setw(28) << "gpu_arch" << "= " << GPU_ARCH << std::endl;
+#endif
+    show("gpu_use_double",              GPLUM_IS_DEFINED(GPU_USE_DOUBLE));
+    fout << std::left << std::setw(28) << "ngb_list_max" << "= " << NGB_LIST_MAX << std::endl;
+#endif
+
+    // SIMD instructions enabled in the compiler (use_AVX2, use_AVX512, use_SVE)
+    fout << std::left << std::setw(28) << "SIMD" << "= "
+#if defined(__AVX512DQ__)
+         << "AVX512"
+#elif defined(__AVX2__)
+         << "AVX2"
+#elif defined(__ARM_FEATURE_SVE)
+         << "SVE"
+#else
+         << "none"
+#endif
+         << std::endl;
+    show("use_PIKG",                    GPLUM_IS_DEFINED(USE_PIKG));
+
+    show("individual_cutoff",           GPLUM_IS_DEFINED(USE_INDIVIDUAL_CUTOFF));
+    show("quadrupole",                  GPLUM_IS_DEFINED(USE_QUAD));
+    show("polar_coordinate",            GPLUM_IS_DEFINED(USE_POLAR_COORDINATE));
+    show("isotropic",                   GPLUM_IS_DEFINED(ISOTROPIC));
+    show("gas_drag",                    GPLUM_IS_DEFINED(GAS_DRAG));
+    show("type_I_migration",            GPLUM_IS_DEFINED(TYPE_I_MIGRATION));
+    show("integrate_6th",               GPLUM_IS_DEFINED(INTEGRATE_6TH_SUN));
+    show("absorb_particle",             GPLUM_IS_DEFINED(ABSORB_PTCL));
+    show("test_particle",               GPLUM_IS_DEFINED(TEST_PTCL));
+    show("use_KS",                      GPLUM_IS_DEFINED(KS_INTEGRATION));
+
+    show("collision",                   GPLUM_IS_DEFINED(COLLISION));
+    show("Kominami",                    GPLUM_IS_DEFINED(KOMINAMI));
+    show("Chambers",                    GPLUM_IS_DEFINED(CHAMBERS));
+    show("Shibata",                     GPLUM_IS_DEFINED(SHIBATA));
+    show("merge_binary",                GPLUM_IS_DEFINED(MERGE_BINARY));
+
+    show("without_sun",                 GPLUM_IS_DEFINED(WITHOUT_SUN));
+    show("constant_random_velocity",    GPLUM_IS_DEFINED(CONSTANT_RANDOM_VELOCITY));
+    show("correct_interaction_gravity", GPLUM_IS_DEFINED(CORRECT_INTERACTION_GRAVITY));
+
+    show("output_detail",               GPLUM_IS_DEFINED(OUTPUT_DETAIL));
+    show("calc_time",                   GPLUM_IS_DEFINED(CALC_WTIME));
+    show("wtime_barrier",               GPLUM_IS_DEFINED(WTIME_BARRIER));
+    show("weight_balance",              GPLUM_IS_DEFINED(WEIGHTED_DECOMP));
+    show("distributed_io",              GPLUM_IS_DEFINED(DISTRIBUTED_IO));
+    show("snap_binary",                 GPLUM_IS_DEFINED(SNAP_BINARY));
+
+    show("p2p_fast",                    GPLUM_IS_DEFINED(USE_P2P_FAST));
+    show("reuse_list",                  GPLUM_IS_DEFINED(REUSE_INTERACTION_LIST));
+    show("reuse_list_check",            GPLUM_IS_DEFINED(REUSE_LIST_CHECK));
+    show("debug_time",                  GPLUM_IS_DEFINED(DEBUG_TIME_MISMATCH));
+
+    fout.flags(flags_org);
+}
+
 void showParameter(Parameter & param,
                    PS::F64 time_sys)
 {
@@ -388,6 +468,9 @@ void showParameter(Parameter & param,
 #ifdef ISOTROPIC
         fout_param << "Use Isotropic Random Velocity" << std::endl;
 #endif 
+        fout_param << std::endl;
+
+        showCompileOption(fout_param);
         fout_param << std::endl;
 
         fout_param << "Number Of Processes:\t" << PS::Comm::getNumberOfProc() << std::endl;
