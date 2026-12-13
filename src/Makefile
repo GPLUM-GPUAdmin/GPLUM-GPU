@@ -71,6 +71,7 @@ reuse_list = yes
 CFLAGS = -O3
 CFLAGS += -Wall
 CFLAGS += -funroll-loops
+CFLAGS += -pthread
 
 #CFLAGS += -DPARTICLE_SIMULATOR_USE_STD_SORT
 #CFLAGS += -DPARTICLE_SIMULATOR_USE_SAMPLE_SORT
