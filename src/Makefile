@@ -165,9 +165,6 @@ endif
 endif
 CFLAGS := $(filter-out -ffast-math -Ofast,$(CFLAGS))
 CFLAGS += -DKS_INTEGRATION -fno-fast-math
-ifeq ($(ks_solar_only),yes)
-CFLAGS += -DKS_SOLAR_ONLY
-endif
 endif
 
 ifeq ($(individual_cutoff),yes)
