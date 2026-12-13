@@ -217,8 +217,8 @@ PS::S32 collisionDetermination(Tpsys & pp,
                 PS::F64 Omega  = sqrt(FP_t::m_sun / (ax*ax*ax));
  
                 PS::F64 R_merge = std::min(pp[i].R_merge, pp[j].R_merge);  
-                R = r1 / ( R_merge * r_H );
-                if ( R < 1. ){
+                const PS::F64 R_bin = sqrt(dr2) / ( R_merge * r_H ); // separation / (R_merge * r_H)
+                if ( R_bin < 1. ){
                     PS::F64vec vi  = pp[i].vel;
                     PS::F64vec vj  = pp[j].vel;
                     PS::F64vec v_c = (mi*vi + mj*vj) / (mi + mj);
