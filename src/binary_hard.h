@@ -609,11 +609,8 @@ inline HardStepStatus integrateBinaryHardAttempt(Particles& input, const PS::F64
         }
         return HardStepStatus::ContinueHermite;
     };
-// Kominami events stay in Hermite: KS advances only collision-free physical
-// states, and a rejected trial restores the last synchronized prefix. The
-// Hermite rescan gate prohibits re-entry after any event in this hard interval;
-// the next interval reconstructs groups from the surviving/fragment particles.
-#if defined(WITHOUT_SUN) || defined(MERGE_BINARY) || defined(CHAMBERS) || defined(SHIBATA) || defined(TEST_PTCL)
+// option WIDHOUT_SUN, MERGE_BINARY, and TEST_PARTICLE is prohibited in the use_KS mode so far.
+#if defined(WITHOUT_SUN) || defined(MERGE_BINARY) || defined(TEST_PTCL)
     return fail(__LINE__, BinaryFailure::unsupported);
 #else
     if (!(end > begin) || FP_t::eps2 != 0 || !(FP_t::m_sun > 0)
