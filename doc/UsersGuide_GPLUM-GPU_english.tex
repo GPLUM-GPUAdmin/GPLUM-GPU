@@ -311,11 +311,13 @@ Execute \texttt{make clean} before \texttt{make} whenever a setting of
       integrate close binaries with the Kustaanheimo--Stiefel (KS)
       regularization scheme of Mikkola \& Aarseth (1998, New Astronomy, 3,
       309).  Use this option when long-lived binaries form in the simulation.
-      A gravitationally bound pair is integrated with the KS scheme when its
+      A gravitationally bound pair can be integrated with the KS scheme when its
       separation is smaller than \texttt{binary\_hill\_factor} times its
-      mutual Hill radius and the perturbation from the other bodies relative
+      mutual Hill radius and the perturbation from the other bodies (including the central star) relative
       to the two-body force is smaller than
-      \texttt{binary\_max\_perturbation}.  All other particles, and a pair
+      \texttt{binary\_max\_perturbation}. 
+      A pair on a colliding orbit is left to the Hermite scheme, so collisions and the fragmentation models work as usual.
+      All other particles, and a pair
       that no longer satisfies these conditions, are integrated with the
       Hermite scheme as usual.
       \texttt{binary\_hill\_factor} (default 1) and
@@ -328,6 +330,8 @@ Execute \texttt{make clean} before \texttt{make} whenever a setting of
       This option requires \texttt{eps = 0} and cannot be used together with
       \texttt{merge\_binary} or \texttt{without\_sun}.
       This option is newly added in GPLUM-GPU.
+      Note that KS scheme currently uses compiler options different from those of the standard build, 
+      so the code is not yet fully optimized, especially with SIMD.
 
 \pitem{collision} (yes) Collision judgment between particles is not performed
       by default of the original GPLUM.  Set \texttt{collision} to
