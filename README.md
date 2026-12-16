@@ -2,6 +2,9 @@
 GPLUM-GPU is a high-performance GPU-accelerated N-body simulation code for planetary system formation with a particle-particle particle-tree scheme.
 
 GPLUM-GPU is a modified version based on [GPLUM](https://github.com/YotaIshigaki/GPLUM/tree/master).
+The original GPLUM is no longer maintained. Development continues in GPLUM-GPU: support for new versions of FDPS, new physics and numerical schemes, and bug fixes are added only here.
+
+GPLUM-GPU does not need a GPU. The same source builds as a serial, OpenMP, or OpenMP + MPI program that runs on CPUs only, so please use GPLUM-GPU for CPU-only calculations as well. The Quick-start guide explains how to build and run the CPU-only versions.
 
 The current version is 1.0.
 
