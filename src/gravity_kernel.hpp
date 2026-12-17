@@ -93,7 +93,7 @@ struct calcForceEPEPWithSearch{
                 //if(idi == idj[j]) continue;
                 PS::F32 r2_real = rijx*rijx + rijy*rijy + rijz*rijz + eps2;
                 PS::F32 r2      = std::max(r2_real, rout2);
-                PS::F32 r_inv   = 1.0f/sqrt(r2);
+                PS::F32 r_inv   = 1.0f/std::sqrt(r2);
                 PS::F32 tmp     = 3.0f - r2*(r_inv*r_inv);
                 r_inv   *= (tmp * 0.5f);
                 PS::F32 r2_inv  = r_inv * r_inv;
@@ -200,7 +200,7 @@ struct calcForceEPSP{
                 PS::F32 rijy = xjy[j] - xiy;
                 PS::F32 rijz = xjz[j] - xiz;
                 PS::F32 r2   = rijx*rijx + rijy*rijy + rijz*rijz + eps2;
-                PS::F32 r_inv = 1.0f/sqrt(r2);
+                PS::F32 r_inv = 1.0f/std::sqrt(r2);
                 PS::F32 tmp    = 3.0f - r2*(r_inv*r_inv);
                 r_inv *= (tmp * 0.5f);
                 PS::F32 r2_inv = r_inv * r_inv;
