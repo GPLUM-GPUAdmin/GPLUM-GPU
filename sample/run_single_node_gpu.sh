@@ -1,25 +1,27 @@
 #!/bin/bash
 # =============================================================================
-# Simplified gplum.out launch script for one A100 GPU on a single node.
-# Run directly with `bash run_a100_1gpu.sh`; no qsub/PBS job script is used.
+# Launch the GPU version of gplum.out on a single node with one GPU.
+# Run from a directory containing gplum.out and parameter.dat with
+# `bash run_single_node_gpu.sh`; no batch system (qsub/PBS) is needed.
 #
-# Uses the same design as the original GH200 (Grace Hopper) version:
-# multiple MPI ranks share one GPU through CUDA MPS. With only one node,
-# multi-node management such as PBS_NODEFILE is unnecessary.
+# Several MPI ranks share one GPU through CUDA MPS, as in run_Miyabi.sh.
+# With only one node, multi-node management such as PBS_NODEFILE is unnecessary.
 #
 # Build gplum.out with the following settings in src/Makefile (then `make clean; make`):
 #   CC = mpicxx -std=c++17,  use_OpenMP = yes,  use_MPI = yes,  use_gpu_cuda = yes
-#   gpu_arch = 80 (A100),  CUDA_HOME = <your CUDA installation>
+#   gpu_arch = <value for your GPU: 90 for H100/GH200, 80 for A100, 70 for V100>
+#   CUDA_HOME = <your CUDA installation>
 #
-# Required settings (adjust the following two parameters to match your allocation):
-#   NRANKS          : Number of MPI ranks sharing this GPU
-#   CORES_PER_NODE  : Number of CPU cores available to this job
-#                     (If only part of the node's 72 cores is allocated, use
-#                      that count: 72 for a full node, 9 for a 1/8 allocation, etc.)
+# Settings (override through environment variables):
+#   NRANKS          : Number of MPI ranks sharing this GPU (default: 10)
+#   CORES_PER_NODE  : Number of CPU cores available to this job (default: 40)
+#                     (If only part of the node is allocated to you, use that count.)
+#   GPU_ID          : Index of the GPU to use on a node with several GPUs
+#                     (default: empty = no override)
+# OpenMP threads per rank are calculated as CORES_PER_NODE / NRANKS.
 #
 # Example:
-#   $ chmod +x run_a100_1gpu.sh
-#   $ NRANKS=18 CORES_PER_NODE=72 ./run_a100_1gpu.sh
+#   NRANKS=10 CORES_PER_NODE=40 bash run_single_node_gpu.sh
 # =============================================================================
 set -u
 
@@ -49,7 +51,7 @@ fi
 echo "=== run config ==="
 echo "gpus=1 ranks=${NRANKS} omp=${OMP_NUM_THREADS} gpu_id=${GPU_ID:-<default>}"
 if [ $(( NRANKS * OMP_NUM_THREADS )) -ne ${CORES_PER_NODE} ]; then
-    echo "WARNING: ranks x omp = $(( NRANKS * OMP_NUM_THREADS )) != ${CORES_PER_NODE} (コア数と一致していません)"
+    echo "WARNING: ranks x omp = $(( NRANKS * OMP_NUM_THREADS )) != ${CORES_PER_NODE} (does not match the number of cores)"
 fi
 echo "=================="
 

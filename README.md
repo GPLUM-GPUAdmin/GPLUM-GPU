@@ -2,6 +2,9 @@
 GPLUM-GPU is a high-performance GPU-accelerated N-body simulation code for planetary system formation with a particle-particle particle-tree scheme.
 
 GPLUM-GPU is a modified version based on [GPLUM](https://github.com/YotaIshigaki/GPLUM/tree/master).
+The original GPLUM is no longer maintained. Development continues in GPLUM-GPU: support for new versions of FDPS, new physics and numerical schemes, and bug fixes are added only here.
+
+GPLUM-GPU can also be built as a CPU-only code. The GPU is switched on or off by an option at compile time (`use_gpu_cuda`). With it off, GPLUM-GPU performs the same calculations as GPLUM on CPUs only, as a serial, OpenMP, or OpenMP + MPI program, and needs neither a GPU nor CUDA. It is built on FDPS 8.0a. Please use GPLUM-GPU for CPU-only calculations as well; the [Quick-start guide](https://gplum-gpuadmin.github.io/quickstart/) explains how to build and run the CPU-only versions.
 
 The current version is 1.0.
 
@@ -66,8 +69,9 @@ The main build options defined in `src/Makefile` are listed below:
 - `quadrupole` (default: `yes`): Include quadrupole moments when computing the gravitational force from distant tree cells. This gives more accurate results so we recommend keeping this enabled.
 - `polar_coordinate` (default: `yes`): Use polar coordinates instead of Cartesian coordinates for the domain decomposition and tree construction in FDPS. This suits disk or ring-shaped particle distributions.
 - `gas_drag` (default: `no`): Switch for gas drag on particles in the disk
+- `use_KS` (default: `no`): Integrate close binaries with KS regularization scheme (Mikkola & Aarseth 1998, NewA, 3, 309). Enable this when long-lived binaries form in your simulations. This options is not supported with `without_sun` and `merge_binary`.
 - `collision` (default: `yes`): Enable collisions between particles. Every collision results in perfect accretion. To use a fragmentation model instead, set one of `Kominami`, `Chambers` or `Shibata` to `yes` (Ishigaki et al. 2021, PASJ, 73, 660; Chambers 2013, Icarus, 224, 43; Shibata et al. 2021, ApJ, 921, 163).
-- `merge_binary` (default: `no`): If a binary is formed in the disk, merge two particles.
+- `merge_binary` (default: `no`): If a binary is formed in the disk, merge two particles. This assumption is physically incorrect, but it accelarates the computational speed. If you want to use KS scheme (`use_KS=yes`), this option must to be `no`.
 
 ## Quick test
 
@@ -83,6 +87,16 @@ The parameters that used for test calculation is defined in the `parameter.dat` 
 If the calculation is done correctly, the system is integrated to Time: 10 and the snapshots are written to the `Results` directory.
 
 For running with OpenMP, MPI and GPUs, see the [Quick-start guide](https://gplum-gpuadmin.github.io/quickstart/).
+
+The `sample` directory also contains example job scripts:
+
+| Script | For |
+|---|---|
+| `run_single_node_cpu.sh` | CPU version (OpenMP + MPI) on a single node without a batch system |
+| `run_single_node_gpu.sh` | GPU version on a single node with one GPU, shared by several MPI processes through CUDA MPS, without a batch system |
+| `run_Miyabi.sh` | GPU version on Miyabi-G (PBS) |
+| `run_CfCA.sh` | GPU version on the GPU cluster of CfCA, NAOJ (Slurm, NVIDIA A100) |
+| `run_Fugaku.sh` | CPU version on Fugaku |
 
 ## Citation
 

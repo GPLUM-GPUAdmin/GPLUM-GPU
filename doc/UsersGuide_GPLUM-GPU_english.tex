@@ -97,11 +97,15 @@ For the parameters that can be set, see Section~\ref{sec:param}.
 
 \texttt{run\_Fugaku.sh} and \texttt{run\_Miyabi.sh} are examples of job
 scripts for Fugaku and Miyabi, respectively.
-\texttt{run\_cplab12.sh} is an example for a single-node, single-GPU Linux
-cluster (e.g.\ one A100), where one GPU is shared by several MPI processes
-through CUDA MPS; it is run directly with \texttt{bash} instead of being
-submitted to a batch system, and the numbers of MPI processes and available
-CPU cores are set at the top of the script.
+\texttt{run\_CfCA.sh} is an example for the GPU cluster of CfCA, NAOJ
+(Slurm, NVIDIA A100); it starts the CUDA MPS daemon and starts the program
+with \texttt{srun}.
+\texttt{run\_single\_node\_gpu.sh} is an example for a single node with one
+GPU (e.g.\ one A100), where the GPU is shared by several MPI processes
+through CUDA MPS, and \texttt{run\_single\_node\_cpu.sh} is the corresponding
+example for the CPU version; they are run directly with \texttt{bash} instead
+of being submitted to a batch system, and the numbers of MPI processes and
+available CPU cores are set at the top of the script.
 The Miyabi and single-GPU scripts start the CUDA MPS daemon, pin each MPI
 process to a fixed set of CPU cores (explicit binding via
 \texttt{mpirun --map-by ppr:$\ldots$:node:pe=$\ldots$ --bind-to core}), and
@@ -305,6 +309,33 @@ Execute \texttt{make clean} before \texttt{make} whenever a setting of
       part are integrated with the 4th-order Hermite scheme.  Set
       \texttt{integrate\_6th} to \texttt{yes} to integrate the interaction
       with the central star with the 6th-order Hermite scheme.
+
+\pitem{use\_KS} (no) By default, all particles in the hard part are integrated
+      with the Hermite scheme.  Set \texttt{use\_KS} to \texttt{yes} to
+      integrate close binaries with the Kustaanheimo--Stiefel (KS)
+      regularization scheme of Mikkola \& Aarseth (1998, New Astronomy, 3,
+      309).  Use this option when long-lived binaries form in the simulation.
+      A gravitationally bound pair can be integrated with the KS scheme when its
+      separation is smaller than \texttt{binary\_hill\_factor} times its
+      mutual Hill radius and the perturbation from the other bodies (including the central star) relative
+      to the two-body force is smaller than
+      \texttt{binary\_max\_perturbation}. 
+      A pair on a colliding orbit is left to the Hermite scheme, so collisions and the fragmentation models work as usual.
+      All other particles, and a pair
+      that no longer satisfies these conditions, are integrated with the
+      Hermite scheme as usual.
+      \texttt{binary\_hill\_factor} (default 1) and
+      \texttt{binary\_max\_perturbation} (default 0.1) can be set in the
+      parameter file.  Set \texttt{ks\_profile} to 1 in the parameter file to
+      write statistics of the KS integration to
+      \texttt{binary\_profile\_rank*.csv} in the output directory.
+      These three parameters are read only when \texttt{use\_KS} is
+      \texttt{yes}.
+      This option requires \texttt{eps = 0} and cannot be used together with
+      \texttt{merge\_binary} or \texttt{without\_sun}.
+      This option is newly added in GPLUM-GPU.
+      Note that KS scheme currently uses compiler options different from those of the standard build, 
+      so the code is not yet fully optimized, especially with SIMD.
 
 \pitem{collision} (yes) Collision judgment between particles is not performed
       by default of the original GPLUM.  Set \texttt{collision} to

@@ -424,6 +424,11 @@ inline PS::F64 calcDt6th(PS::F64 eta,
 
 class FPGrav : public EPJGrav {
 public:
+#ifdef KS_INTEGRATION
+    static PS::F64 binary_hill_factor;
+    static PS::F64 binary_max_perturbation;
+    static PS::S32 ks_profile;
+#endif
     //PS::S64 id;
    
     PS::F64vec acc;    // acceleration(soft)
@@ -522,6 +527,11 @@ public:
 
     static void readParameter(std::string name,
                               std::string value){
+#ifdef KS_INTEGRATION
+        if ( name == "ks_profile" ) ks_profile = std::atoi(value.c_str()) > 0;
+        if ( name == "binary_hill_factor" ) binary_hill_factor = getvalue(value, 1., 1.);
+        if ( name == "binary_max_perturbation" ) binary_max_perturbation = getvalue(value, 1., 1.);
+#endif
         if ( name == "dt_tree" ) dt_tree = getvalue(value, T_MKS, T_CGS);
         if ( name == "dt_min" ) dt_min = getvalue(value, T_MKS, T_CGS);
         if ( name == "eta" ) eta = getvalue(value, 1., 1.);
@@ -565,6 +575,11 @@ public:
         if ( name == "f" ) increase_factor = getvalue(value, 1., 1.);
     }
     static void broadcastParameter(){
+#ifdef KS_INTEGRATION
+        PS::Comm::broadcast(&ks_profile, 1);
+        PS::Comm::broadcast(&binary_hill_factor, 1);
+        PS::Comm::broadcast(&binary_max_perturbation, 1);
+#endif
         PS::F64 param[21] = {dt_tree, dt_min, eta, eta_0, eta_sun, eta_sun0, alpha2, m_sun,
             dens, eps2, eps2_sun, R_cut0, R_cut1, R_search0, R_search1, gamma,
             r_cut_min, r_cut_max, p_cut, increase_factor, dens_ice};
@@ -604,6 +619,11 @@ public:
 #endif
     }
     static void showParameter(std::ostream & fout = std::cout) {
+#ifdef KS_INTEGRATION
+        fout << "ks_profile = " << ks_profile << "\n"
+             << "binary_hill_factor = " << binary_hill_factor << "\n"
+             << "binary_max_perturbation = " << binary_max_perturbation << "\n";
+#endif
         fout << std::fixed << std::setprecision(5)
              << "dt_tree       = " << dt_tree << "\t(2^" << (PS::S32)std::log2(dt_tree) << ", " << dt_tree/(2.*MY_PI) << " year)" << std::endl
              << "dt_min        = " << dt_min << "\t(2^" << (PS::S32)std::log2(dt_min) << ", " << dt_min/(2.*MY_PI) << " year)" << std::endl
@@ -994,6 +1014,11 @@ public:
 };
 
 #ifndef __CUDACC__
+#ifdef KS_INTEGRATION
+PS::F64 FPGrav::binary_hill_factor = 1.;
+PS::F64 FPGrav::binary_max_perturbation = 0.1;
+PS::S32 FPGrav::ks_profile = 0;
+#endif
 PS::F64 FPGrav::m_sun     = 1.;
 PS::F64 FPGrav::dens      = 5.049667e6;   // = 3 g/cm^3 (write e.g. "2.CGS" in parameter.dat)
 PS::F64 FPGrav::dens_ice  = 0.;           // 0 = same as dens (e.g. "1.CGS")

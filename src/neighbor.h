@@ -432,11 +432,11 @@ public:
         for (PS::S32 i=0; i<n_size; i++)
             if ( ex_data[j_rank][i].getIdLocal() == i_id_loc
                  && ex_data[j_rank][i].getIdJLocal() == j_id_loc ) return ex_data[j_rank][i];
-        // 見つからなかった場合
+        // not found
         fprintf(stderr, "[ERROR] ExPair not found: rank=%d i_id_loc=%d j_id_loc=%d\n",
                 j_rank, i_id_loc, j_id_loc);
         PS::Abort(-1);
-        return ex_data[j_rank][0]; // ダミー（到達しない）
+        return ex_data[j_rank][0]; // dummy (never reached)
         
         //PS::S32 i = 0;
         //while ( ex_data[j_rank][i].getIdLocal() != i_id_loc

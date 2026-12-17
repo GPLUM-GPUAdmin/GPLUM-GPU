@@ -39,7 +39,7 @@ polar_coordinate = yes
 #type_I_migration = yes
 #integrate_6th = yes
 #absorb_particle = yes
-#test_particle = yes
+#use_KS = yes
 
 collision = yes
 #Kominami = yes
@@ -70,6 +70,7 @@ reuse_list = yes
 CFLAGS = -O3
 CFLAGS += -Wall
 CFLAGS += -funroll-loops
+CFLAGS += -pthread
 
 #CFLAGS += -DPARTICLE_SIMULATOR_USE_STD_SORT
 #CFLAGS += -DPARTICLE_SIMULATOR_USE_SAMPLE_SORT
@@ -119,7 +120,7 @@ NVCC = $(CUDA_HOME)/bin/nvcc
 ## GPU architecture: H100/GH200 = 90, A100 = 80, V100 = 70
 gpu_arch = 90
 NVCC_FLAGS = -std=c++17 -O3 -arch=sm_$(gpu_arch) --compiler-options '-O3'
-CFLAGS += -DENABLE_GPU_CUDA -DMULTI_WALK_INDEX -I$(CUDA_HOME)/include
+CFLAGS += -DENABLE_GPU_CUDA -DMULTI_WALK_INDEX -DGPU_ARCH=$(gpu_arch) -I$(CUDA_HOME)/include
 CLIBS += -L$(CUDA_HOME)/lib64 -lcudart
 
 ifeq ($(gpu_use_double),yes)
@@ -150,6 +151,21 @@ GPU_HEADERS = force_gpu_cuda.hpp cuda_pointer.h particle.h cutfunc.h
 endif
 
 
+ifeq ($(use_KS),yes)
+# KS does not support these switches so far; stop instead of silently running Hermite only.
+# "make clean" is exempt.
+ifneq ($(MAKECMDGOALS),clean)
+KS_UNSUPPORTED := $(strip \
+  $(if $(filter yes,$(without_sun)),without_sun) \
+  $(if $(filter yes,$(merge_binary)),merge_binary))
+ifneq ($(KS_UNSUPPORTED),)
+$(error use_KS=yes cannot be combined with: $(KS_UNSUPPORTED))
+endif
+endif
+CFLAGS := $(filter-out -ffast-math -Ofast,$(CFLAGS))
+CFLAGS += -DKS_INTEGRATION -fno-fast-math
+endif
+
 ifeq ($(individual_cutoff),yes)
 CFLAGS += -DUSE_INDIVIDUAL_CUTOFF
 endif
@@ -174,9 +190,6 @@ CFLAGS += -DINTEGRATE_6TH_SUN
 endif
 ifeq ($(absorb_particle),yes)
 CFLAGS += -DABSORB_PTCL
-endif
-ifeq ($(test_particle),yes)
-CFLAGS += -DTEST_PTCL
 endif
 
 ifeq ($(collision),yes)
@@ -240,6 +253,7 @@ endif
 ifeq ($(use_PIKG),yes)
 CFLAGS += -DUSE_PIKG
 endif
+
 CFLAGS += -DMONAR
 CFLAGS += -g
 

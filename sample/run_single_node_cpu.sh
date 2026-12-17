@@ -1,7 +1,8 @@
 #!/bin/bash
 # =============================================================================
-# Launch the CPU version of gplum.out on a single cplab12 node.
-# Run from a directory containing gplum.out and parameter.dat; no qsub/PBS needed.
+# Launch the CPU version of gplum.out on a single node.
+# Run from a directory containing gplum.out and parameter.dat with
+# `bash run_single_node_cpu.sh`; no batch system (qsub/PBS) is needed.
 # Build gplum.out with the following settings in src/Makefile (then `make clean; make`):
 #   CC = mpicxx -std=c++17,  use_OpenMP = yes,  use_MPI = yes
 #   (use_gpu_cuda stays commented out)
@@ -15,7 +16,7 @@
 # Existing modules are preserved; use `module avail` to find site module names.
 #
 # Example:
-#   NRANKS=10 CORES_PER_NODE=40 bash run_cplab12_cpu.sh
+#   NRANKS=10 CORES_PER_NODE=40 bash run_single_node_cpu.sh
 # =============================================================================
 set -eu
 
@@ -62,7 +63,7 @@ export OMP_NUM_THREADS
 echo "=== run config ==="
 echo "cpu ranks=${NRANKS} omp=${OMP_NUM_THREADS} cores=${CORES_PER_NODE}"
 if (( NRANKS * OMP_NUM_THREADS != CORES_PER_NODE )); then
-    echo "WARNING: ranks x omp = $(( NRANKS * OMP_NUM_THREADS )) != ${CORES_PER_NODE} (コア数と一致していません)"
+    echo "WARNING: ranks x omp = $(( NRANKS * OMP_NUM_THREADS )) != ${CORES_PER_NODE} (does not match the number of cores)"
 fi
 echo "=================="
 

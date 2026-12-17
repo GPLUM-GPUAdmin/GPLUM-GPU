@@ -119,7 +119,7 @@ EOF
 chmod +x ${START_SCRIPT} ${STOP_SCRIPT} ${WRAPPER}
 
 # === Inspect the generated script (for debugging) ===
-echo "=== START_SCRIPT 内容 ==="
+echo "=== START_SCRIPT contents ==="
 cat ${START_SCRIPT}
 echo "=========================="
 

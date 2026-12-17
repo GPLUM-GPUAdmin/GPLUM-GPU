@@ -1,4 +1,7 @@
 #pragma once
+#ifdef KS_INTEGRATION
+#include "binary_hard.h"
+#endif
 
 
 template <class Tpsys>
@@ -214,8 +217,8 @@ PS::S32 collisionDetermination(Tpsys & pp,
                 PS::F64 Omega  = sqrt(FP_t::m_sun / (ax*ax*ax));
  
                 PS::F64 R_merge = std::min(pp[i].R_merge, pp[j].R_merge);  
-                R = r1 / ( R_merge * r_H );
-                if ( R < 1. ){
+                const PS::F64 R_bin = sqrt(dr2) / ( R_merge * r_H ); // separation / (R_merge * r_H)
+                if ( R_bin < 1. ){
                     PS::F64vec vi  = pp[i].vel;
                     PS::F64vec vj  = pp[j].vel;
                     PS::F64vec v_c = (mi*vi + mj*vj) / (mi + mj);
@@ -284,6 +287,31 @@ PS::F64 calcEnergyCluster(Tpsys & pp)
     return calcEnergyCluster(pp, ekin, ephi_d, ephi_s);
 }
 
+#ifdef KS_INTEGRATION
+// Compute initial hard forces and collect nearby pairs.
+template<class Particles>
+void prepareInitialHardForcesAndPairs(Particles& pp, const PS::F64 time,
+    BinaryInitialPairs& pairs)
+{
+    pairs.prepare(pp);
+    const bool capture = pairs.isPrepared();
+    if (capture == true) {
+        // calculate gravity and store pair canditate
+        for (std::size_t i=0; i<pp.size(); ++i)
+            calcGravityObserved(pp[i],pp,[&](PS::S32 j,PS::F64 r2){pairs.observe(i,j,r2);});
+    }else{
+        // just calculate gravity
+        for (std::size_t i=0; i<pp.size(); ++i) calcGravity(pp[i],pp);
+    }
+    for (std::size_t i=0; i<pp.size(); ++i) {
+        auto& p=pp[i];
+        p.isDead = false;
+        p.isMerged = false;
+        assert(p.time == time && p.dt != 0);
+    }
+}
+#endif
+
 #ifdef HARD_TAIL_DEBUG
 thread_local PS::S64 g_hard_nsub = 0;      // substeps of the last cluster integrated by this thread
 thread_local PS::F64 g_hard_dtmin = 1.e300; // smallest time step used in it
@@ -296,10 +324,18 @@ void timeIntegrate_multi(Tpsys & pp,
                          PS::S32 & n_frag,
                          PS::F64 & edisp,
                          PS::F64 & edisp_d,
-                         std::vector<Collision> & collision_list)
+                         std::vector<Collision> & collision_list
+#ifdef KS_INTEGRATION
+                         , BinaryNeighborCache* neighbor_cache = nullptr
+#endif
+                         )
 {
 #ifdef HARD_TAIL_DEBUG
     g_hard_nsub = 0; g_hard_dtmin = 1.e300;
+#endif
+#ifdef KS_INTEGRATION
+    BinaryWorkAdmission binary_admission;
+    BinaryFallbackTimer binary_fallback_timer(false);
 #endif
     using iterator = std::multimap<PS::S32,PS::S32>::iterator;
     std::vector<PS::S32> active_list;
@@ -328,6 +364,21 @@ void timeIntegrate_multi(Tpsys & pp,
     active_list.reserve(psize);
 
     makeClusterPairList(pp, false);
+#if defined(KS_INTEGRATION) && !defined(FORDEBUG)
+    if (time<time_end
+        && pp.size()>2
+        && pp.size()<64
+        && binaryHardMaySaveWork(pp, time_end-time)) {
+        BinaryInitialPairs initial_pairs;
+        prepareInitialHardForcesAndPairs(pp,time,initial_pairs);
+        const auto ks_result = advanceHardWithKS(pp,/*collisions=*/0,/*blocks=*/0,
+            /*synchronized=*/true,time,time_end,
+            binary_admission,binary_fallback_timer,neighbor_cache,
+            initial_pairs.isPrepared() ? &initial_pairs : nullptr);
+        time = ks_result.resume_time;
+        if (ks_result.status == HardStepStatus::Completed) return;
+    } else
+#endif
     for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
 #ifdef INTEGRATE_6TH_SUN
     for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
@@ -345,6 +396,13 @@ void timeIntegrate_multi(Tpsys & pp,
     }
 
     while ( time < time_end ) {
+#ifdef KS_INTEGRATION
+        const auto ks_result = advanceHardWithKS(pp, n_col, loop,
+            (loop == 0 || active_list.size() == pp.size()), time, time_end,
+            binary_admission, binary_fallback_timer, neighbor_cache);
+        time = ks_result.resume_time;
+        if (ks_result.status == HardStepStatus::Completed) return;
+#endif
 
         time_s = makeActiveList(pp, active_list);
 #ifdef HARD_TAIL_DEBUG
@@ -568,8 +626,16 @@ void timeIntegrate_multi_omp(Tpsys & pp,
                              PS::S32 & n_frag,
                              PS::F64 & edisp,
                              PS::F64 & edisp_d,
-                             std::vector<Collision> & collision_list)
+                             std::vector<Collision> & collision_list
+#ifdef KS_INTEGRATION
+                             , BinaryNeighborCache* neighbor_cache = nullptr
+#endif
+                             )
 {
+#ifdef KS_INTEGRATION
+    BinaryWorkAdmission binary_admission;
+    BinaryFallbackTimer binary_fallback_timer(false);
+#endif
     using iterator = std::multimap<PS::S32,PS::S32>::iterator;
     std::vector<PS::S32> active_list;
     std::pair<PS::S32,PS::S32> col_pair;
@@ -597,8 +663,24 @@ void timeIntegrate_multi_omp(Tpsys & pp,
     active_list.reserve(psize);
 
     makeClusterPairList(pp, true);
+#if defined(KS_INTEGRATION) && !defined(FORDEBUG)
+    const bool initial_probe = time<time_end
+        && pp.size()>2 && pp.size()<64 && binaryHardMaySaveWork(pp,time_end-time);
+    if (initial_probe) {
+        BinaryInitialPairs initial_pairs;
+        prepareInitialHardForcesAndPairs(pp,time,initial_pairs);
+        const auto ks_result = advanceHardWithKS(pp,/*collisions=*/0,/*blocks=*/0,
+            /*synchronized=*/true,time,time_end,
+            binary_admission,binary_fallback_timer,neighbor_cache,
+            initial_pairs.isPrepared() ? &initial_pairs : nullptr);
+        time = ks_result.resume_time;
+        if (ks_result.status == HardStepStatus::Completed) return;
+    } else
+#endif
+    {
 #pragma omp parallel for
-    for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
+        for(PS::S32 i=0; i<psize; i++) calcGravity(pp[i], pp);
+    }
 #ifdef INTEGRATE_6TH_SUN
     for(PS::S32 i=0; i<psize; i++) pp[i].setAcc_();
 #endif
@@ -615,6 +697,13 @@ void timeIntegrate_multi_omp(Tpsys & pp,
     }
     
     while ( time < time_end ) {
+#ifdef KS_INTEGRATION
+        const auto ks_result = advanceHardWithKS(pp, n_col, loop,
+            (loop == 0 || active_list.size() == pp.size()), time, time_end,
+            binary_admission, binary_fallback_timer, neighbor_cache);
+        time = ks_result.resume_time;
+        if (ks_result.status == HardStepStatus::Completed) return;
+#endif
         
         time_s = makeActiveList(pp, active_list);
 
