@@ -4,7 +4,7 @@ GPLUM-GPU is a high-performance GPU-accelerated N-body simulation code for plane
 GPLUM-GPU is a modified version based on [GPLUM](https://github.com/YotaIshigaki/GPLUM/tree/master).
 The original GPLUM is no longer maintained. Development continues in GPLUM-GPU: support for new versions of FDPS, new physics and numerical schemes, and bug fixes are added only here.
 
-GPLUM-GPU does not need a GPU. The same source builds as a serial, OpenMP, or OpenMP + MPI program that runs on CPUs only, so please use GPLUM-GPU for CPU-only calculations as well. The Quick-start guide explains how to build and run the CPU-only versions.
+GPLUM-GPU can also be built as a CPU-only code. The GPU is switched on or off by an option at compile time (`use_gpu_cuda`). With it off, GPLUM-GPU performs the same calculations as GPLUM on CPUs only, as a serial, OpenMP, or OpenMP + MPI program, and needs neither a GPU nor CUDA. It is built on FDPS 8.0a. Please use GPLUM-GPU for CPU-only calculations as well; the [Quick-start guide](https://gplum-gpuadmin.github.io/quickstart/) explains how to build and run the CPU-only versions.
 
 The current version is 1.0.
 
@@ -87,6 +87,16 @@ The parameters that used for test calculation is defined in the `parameter.dat` 
 If the calculation is done correctly, the system is integrated to Time: 10 and the snapshots are written to the `Results` directory.
 
 For running with OpenMP, MPI and GPUs, see the [Quick-start guide](https://gplum-gpuadmin.github.io/quickstart/).
+
+The `sample` directory also contains example job scripts:
+
+| Script | For |
+|---|---|
+| `run_single_node_cpu.sh` | CPU version (OpenMP + MPI) on a single node without a batch system |
+| `run_single_node_gpu.sh` | GPU version on a single node with one GPU, shared by several MPI processes through CUDA MPS, without a batch system |
+| `run_Miyabi.sh` | GPU version on Miyabi-G (PBS) |
+| `run_CfCA.sh` | GPU version on the GPU cluster of CfCA, NAOJ (Slurm, NVIDIA A100) |
+| `run_Fugaku.sh` | CPU version on Fugaku |
 
 ## Citation
 

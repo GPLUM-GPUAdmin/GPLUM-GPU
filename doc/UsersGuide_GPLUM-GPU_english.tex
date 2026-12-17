@@ -97,11 +97,15 @@ For the parameters that can be set, see Section~\ref{sec:param}.
 
 \texttt{run\_Fugaku.sh} and \texttt{run\_Miyabi.sh} are examples of job
 scripts for Fugaku and Miyabi, respectively.
-\texttt{run\_cplab12.sh} is an example for a single-node, single-GPU Linux
-cluster (e.g.\ one A100), where one GPU is shared by several MPI processes
-through CUDA MPS; it is run directly with \texttt{bash} instead of being
-submitted to a batch system, and the numbers of MPI processes and available
-CPU cores are set at the top of the script.
+\texttt{run\_CfCA.sh} is an example for the GPU cluster of CfCA, NAOJ
+(Slurm, NVIDIA A100); it starts the CUDA MPS daemon and starts the program
+with \texttt{srun}.
+\texttt{run\_single\_node\_gpu.sh} is an example for a single node with one
+GPU (e.g.\ one A100), where the GPU is shared by several MPI processes
+through CUDA MPS, and \texttt{run\_single\_node\_cpu.sh} is the corresponding
+example for the CPU version; they are run directly with \texttt{bash} instead
+of being submitted to a batch system, and the numbers of MPI processes and
+available CPU cores are set at the top of the script.
 The Miyabi and single-GPU scripts start the CUDA MPS daemon, pin each MPI
 process to a fixed set of CPU cores (explicit binding via
 \texttt{mpirun --map-by ppr:$\ldots$:node:pe=$\ldots$ --bind-to core}), and
