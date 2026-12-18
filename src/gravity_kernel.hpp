@@ -31,8 +31,8 @@ struct calcForceEPEPWithSearch{
         
         const PS::F32 eps2 = FP_t::eps2;
 #ifndef USE_INDIVIDUAL_CUTOFF
-        PS::F32 rout    = FP_t::rout;
-        PS::F32 rsearch = FP_t::rsearch;
+        PS::F32 rout    = FP_t::r_out;
+        PS::F32 rsearch = FP_t::r_search;
 #endif
         PS::F32 xj[nj];
         PS::F32 yj[nj];
