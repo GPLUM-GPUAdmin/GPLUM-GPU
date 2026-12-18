@@ -31,8 +31,8 @@ struct calcForceEPEPWithSearch{
         
         const PS::F32 eps2 = FP_t::eps2;
 #ifndef USE_INDIVIDUAL_CUTOFF
-        PS::F32 rout    = FP_t::rout;
-        PS::F32 rsearch = FP_t::rsearch;
+        PS::F32 rout    = FP_t::r_out;
+        PS::F32 rsearch = FP_t::r_search;
 #endif
         PS::F32 xj[nj];
         PS::F32 yj[nj];
@@ -63,7 +63,7 @@ struct calcForceEPEPWithSearch{
             PS::F32    afy     = 0.0;
             PS::F32    afz     = 0.0;
             PS::F32    potf    = 0.0;
-            PS::S32    ngbf    = 0;
+            PS::S32    ngbf    = 0; // the number of neighbour particles
             PS::S32    rankf   = 0;
             PS::S32    id_maxf = -1;
             PS::S32    id_minf = std::numeric_limits<PS::S32>::max();
@@ -93,7 +93,7 @@ struct calcForceEPEPWithSearch{
                 //if(idi == idj[j]) continue;
                 PS::F32 r2_real = rijx*rijx + rijy*rijy + rijz*rijz + eps2;
                 PS::F32 r2      = std::max(r2_real, rout2);
-                PS::F32 r_inv   = 1.0f/sqrt(r2);
+                PS::F32 r_inv   = 1.0f/std::sqrt(r2);
                 PS::F32 tmp     = 3.0f - r2*(r_inv*r_inv);
                 r_inv   *= (tmp * 0.5f);
                 PS::F32 r2_inv  = r_inv * r_inv;
@@ -103,14 +103,20 @@ struct calcForceEPEPWithSearch{
                 afy    +=  pot * r2_inv * rijy;
                 afz    +=  pot * r2_inv * rijz;
                 potf   +=  pot;                
-                if ( r2_real < rsearch2 ) {
-                    if ( idi != idj[j] || ranki != rankj[j] ) {
-                        ngbf    += 1;
-                        rankf   += std::abs(ranki - rankj[j]);
-                        id_maxf  = std::max(id_maxf, idj[j]);
-                        id_minf  = std::min(id_minf, idj[j]);
-                    }
-                }
+
+		// particle j is a neighbor of particle i if:
+		// 	1. within the nighbour radius
+		// 	2. i != j
+		// In the original GPLUM code, this module was written using IF statement
+		// This prevents vectorization so rewrited without IF statement
+                const PS::S32 rank_diff  = ranki - rankj[j];
+                const PS::S32 is_ngb = (PS::S32)(r2_real < rsearch2) & ((PS::S32)(idi != idj[j]) | (PS::S32)(rank_diff != 0));
+                ngbf    += is_ngb;
+                rankf   += is_ngb * (rank_diff < 0 ? -rank_diff : rank_diff);
+                const PS::S32 id_max_cand = is_ngb ? idj[j] : -1;
+                id_maxf = id_max_cand > id_maxf ? id_max_cand : id_maxf;
+                const PS::S32 id_min_cand = is_ngb ? idj[j] : std::numeric_limits<PS::S32>::max();
+                id_minf = id_min_cand < id_minf ? id_min_cand : id_minf;
             }
             force[i].acc -= PS::F64vec(afx, afy, afz);
             force[i].phi -= potf;
@@ -194,7 +200,7 @@ struct calcForceEPSP{
                 PS::F32 rijy = xjy[j] - xiy;
                 PS::F32 rijz = xjz[j] - xiz;
                 PS::F32 r2   = rijx*rijx + rijy*rijy + rijz*rijz + eps2;
-                PS::F32 r_inv = 1.0f/sqrt(r2);
+                PS::F32 r_inv = 1.0f/std::sqrt(r2);
                 PS::F32 tmp    = 3.0f - r2*(r_inv*r_inv);
                 r_inv *= (tmp * 0.5f);
                 PS::F32 r2_inv = r_inv * r_inv;
